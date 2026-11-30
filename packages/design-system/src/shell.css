@@ -1,0 +1,40 @@
+/* @marinecatch/design-system — AppShell responsive behavior.
+   Layout structure here, all color/spacing values stay in tokens.js /
+   inline styles — this file only decides what shows at which width. */
+
+.mc-shell { display: flex; min-height: 100vh; }
+
+.mc-sidebar {
+  width: 248px; flex-shrink: 0; position: sticky; top: 0; height: 100vh;
+  overflow-y: auto; transition: transform 0.2s ease;
+}
+
+.mc-main { flex: 1; min-width: 0; }
+
+.mc-hamburger { display: none; }
+.mc-sidebar-close { display: none; }
+.mc-overlay { display: none; }
+
+.mc-topbar-mobile { display: none; }
+
+@media (max-width: 900px) {
+  .mc-sidebar {
+    position: fixed; top: 0; left: 0; z-index: 50;
+    transform: translateX(-100%);
+  }
+  .mc-sidebar.mc-sidebar-open { transform: translateX(0); }
+
+  .mc-hamburger { display: flex; }
+  .mc-sidebar-close { display: flex; }
+
+  .mc-overlay.mc-overlay-open {
+    display: block; position: fixed; inset: 0; z-index: 40;
+    background: rgba(13,26,46,0.5);
+  }
+
+  .mc-topbar-mobile { display: flex; }
+  .mc-topbar-desktop { display: none; }
+}
+
+.mc-navlink { transition: background 0.12s ease, color 0.12s ease; }
+.mc-navlink:hover { background: rgba(242,246,252,0.06); }

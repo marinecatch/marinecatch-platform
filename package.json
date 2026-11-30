@@ -1,0 +1,10 @@
+{
+  "name": "marinecatch-platform",
+  "private": true,
+  "workspaces": [
+    "packages/design-system",
+    "dashboard",
+    "dashboard-fisher",
+    "dashboard-buyer"
+  ]
+}
