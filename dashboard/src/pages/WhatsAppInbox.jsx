@@ -1,23 +1,16 @@
 // src/pages/WhatsAppInbox.jsx
 import { useEffect, useState } from 'react';
+import { MessageCircle, Users, ArrowDownLeft, ArrowUpRight } from 'lucide-react';
 import Layout from '../components/Layout';
 import { getWhatsappConversations, getWhatsappConversation, getWhatsappOverview } from '../services/api';
-
-function StatCard({ label, value }) {
-  return (
-    <div style={{ background:'white', borderRadius:8, padding:'16px 18px', border:'1px solid #e2e8f0', flex:1, minWidth:150 }}>
-      <div style={{ fontSize:11, color:'#718096', textTransform:'uppercase', fontWeight:600, marginBottom:6 }}>{label}</div>
-      <div style={{ fontSize:22, fontWeight:700, color:'#0D2137' }}>{value}</div>
-    </div>
-  );
-}
+import { Card, StatCard, color, font, space, radius } from '@marinecatch/design-system';
 
 export default function WhatsAppInbox() {
-  const [overview, setOverview]       = useState(null);
+  const [overview, setOverview]           = useState(null);
   const [conversations, setConversations] = useState([]);
-  const [active, setActive]           = useState(null);
-  const [messages, setMessages]       = useState([]);
-  const [loading, setLoading]         = useState(true);
+  const [active, setActive]               = useState(null);
+  const [messages, setMessages]           = useState([]);
+  const [loading, setLoading]             = useState(true);
 
   useEffect(() => {
     Promise.all([getWhatsappOverview(), getWhatsappConversations()])
@@ -36,53 +29,67 @@ export default function WhatsAppInbox() {
   return (
     <Layout title="WhatsApp Inbox" subtitle="Conversation log across buyers, fishers & leads">
       {loading ? (
-        <div style={{ textAlign:'center', padding:40, color:'#718096' }}>Loading conversations...</div>
+        <div style={{ textAlign: 'center', padding: 40, color: color.textMuted }}>Loading conversations...</div>
       ) : (
         <>
-          <div style={{ display:'flex', gap:16, flexWrap:'wrap', marginBottom:20 }}>
-            <StatCard label="Total Messages" value={overview.total_messages} />
-            <StatCard label="Conversations" value={overview.total_conversations} />
-            <StatCard label="Inbound" value={overview.inbound} />
-            <StatCard label="Outbound" value={overview.outbound} />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: space(4), marginBottom: space(6) }}>
+            <StatCard label="Total Messages" value={overview.total_messages} icon={MessageCircle} />
+            <StatCard label="Conversations" value={overview.total_conversations} icon={Users} />
+            <StatCard label="Inbound" value={overview.inbound} icon={ArrowDownLeft} tone="success" />
+            <StatCard label="Outbound" value={overview.outbound} icon={ArrowUpRight} tone="accent" />
           </div>
 
-          <div style={{ display:'flex', gap:0, background:'white', borderRadius:8, border:'1px solid #e2e8f0', overflow:'hidden', height:520 }}>
-            <div style={{ width:300, borderRight:'1px solid #e2e8f0', overflowY:'auto' }}>
-              {conversations.map(c => (
-                <div key={c.phone_number} onClick={() => openConversation(c.phone_number)}
-                  style={{
-                    padding:'12px 16px', cursor:'pointer', borderBottom:'1px solid #f7fafc',
-                    background: active === c.phone_number ? '#ebf8ff' : 'transparent',
-                  }}>
-                  <div style={{ display:'flex', justifyContent:'space-between' }}>
-                    <span style={{ fontWeight:600, fontSize:13 }}>{c.sender_name || c.phone_number}</span>
-                    <span style={{ fontSize:10, color:'#a0aec0' }}>{c.user_role}</span>
+          <div style={{ display: 'flex', gap: space(4), height: 560 }}>
+            <Card padded={false} style={{ width: 300, flexShrink: 0, overflowY: 'auto' }}>
+              {conversations.map(c => {
+                const isActive = active === c.phone_number;
+                return (
+                  <div key={c.phone_number} onClick={() => openConversation(c.phone_number)}
+                    style={{
+                      padding: '12px 16px', cursor: 'pointer', borderBottom: `1px solid ${color.border}`,
+                      borderLeft: isActive ? `3px solid ${color.primary}` : '3px solid transparent',
+                      background: isActive ? color.infoBg : 'transparent',
+                      transition: 'background 0.12s ease',
+                    }}
+                    onMouseEnter={e => { if (!isActive) e.currentTarget.style.background = color.surfaceSunken; }}
+                    onMouseLeave={e => { if (!isActive) e.currentTarget.style.background = 'transparent'; }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                      <span style={{ fontWeight: 700, fontSize: 13, color: color.text }}>{c.sender_name || c.phone_number}</span>
+                      <span style={{ fontSize: 10, color: color.textFaint, textTransform: 'uppercase', letterSpacing: '0.04em' }}>{c.user_role}</span>
+                    </div>
+                    <div style={{ fontSize: 12, color: color.textMuted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginTop: 3 }}>
+                      {c.direction === 'inbound' ? '← ' : '→ '}{c.last_message}
+                    </div>
                   </div>
-                  <div style={{ fontSize:12, color:'#718096', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', marginTop:2 }}>
-                    {c.direction === 'inbound' ? '← ' : '→ '}{c.last_message}
-                  </div>
-                </div>
-              ))}
-              {conversations.length === 0 && <div style={{ padding:16, color:'#a0aec0', fontSize:13 }}>No conversations yet.</div>}
-            </div>
+                );
+              })}
+              {conversations.length === 0 && <div style={{ padding: 16, color: color.textFaint, fontSize: 13 }}>No conversations yet.</div>}
+            </Card>
 
-            <div style={{ flex:1, display:'flex', flexDirection:'column', padding:16, overflowY:'auto' }}>
+            <Card padded={false} style={{ flex: 1, display: 'flex', flexDirection: 'column', padding: space(4), overflowY: 'auto' }}>
               {active ? (
-                messages.map((m, i) => (
-                  <div key={i} style={{
-                    alignSelf: m.direction === 'inbound' ? 'flex-start' : 'flex-end',
-                    background: m.direction === 'inbound' ? '#f7fafc' : '#1D60AE',
-                    color: m.direction === 'inbound' ? '#1a365d' : 'white',
-                    padding:'8px 12px', borderRadius:10, marginBottom:8, maxWidth:'70%', fontSize:13,
-                  }}>
-                    <div>{m.message_text}</div>
-                    <div style={{ fontSize:10, opacity:0.7, marginTop:4 }}>{m.created_at ? new Date(m.created_at).toLocaleString() : ''}</div>
-                  </div>
-                ))
+                messages.map((m, i) => {
+                  const inbound = m.direction === 'inbound';
+                  return (
+                    <div key={i} style={{
+                      alignSelf: inbound ? 'flex-start' : 'flex-end',
+                      background: inbound ? color.surfaceSunken : color.primary,
+                      color: inbound ? color.text : '#fff',
+                      padding: '9px 13px', borderRadius: radius.md, marginBottom: space(2),
+                      maxWidth: '70%', fontSize: 13.5, fontFamily: font.body,
+                    }}>
+                      <div>{m.message_text}</div>
+                      <div style={{ fontSize: 10.5, opacity: 0.7, marginTop: 4 }}>
+                        {m.created_at ? new Date(m.created_at).toLocaleString() : ''}
+                      </div>
+                    </div>
+                  );
+                })
               ) : (
-                <div style={{ color:'#a0aec0', textAlign:'center', marginTop:40 }}>Select a conversation</div>
+                <div style={{ color: color.textFaint, textAlign: 'center', marginTop: 40 }}>Select a conversation</div>
               )}
-            </div>
+            </Card>
           </div>
         </>
       )}
