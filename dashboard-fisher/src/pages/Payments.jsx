@@ -1,19 +1,10 @@
 // src/pages/Payments.jsx
 import { useEffect, useState } from 'react';
+import { Wallet, Clock, Package, Gauge } from 'lucide-react';
 import Layout from '../components/Layout';
 import { useAuth } from '../context/AuthContext';
 import { getFisherPayouts } from '../services/api';
-
-function StatCard({ label, value, color = '#0D2137' }) {
-  return (
-    <div style={{ background:'white', borderRadius:8, padding:'16px 18px', border:'1px solid #e2e8f0', flex:1, minWidth:150 }}>
-      <div style={{ fontSize:11, color:'#718096', textTransform:'uppercase', fontWeight:600, marginBottom:6 }}>{label}</div>
-      <div style={{ fontSize:22, fontWeight:700, color }}>{value}</div>
-    </div>
-  );
-}
-
-const STATUS_COLOR = { paid: '#c6f6d5', pending: '#fefcbf', processing: '#bee3f8', failed: '#fed7d7' };
+import { Card, CardHeader, StatCard, Badge, DataTable, color, space } from '@marinecatch/design-system';
 
 export default function Payments() {
   const { user } = useAuth();
@@ -26,61 +17,51 @@ export default function Payments() {
     getFisherPayouts(user.id).then(r => setData(r.data)).catch(() => setError('Could not load payout summary.')).finally(() => setLoading(false));
   }, [user]);
 
+  const columns = [
+    { key: 'transaction_reference', label: 'Reference', render: p => <span style={{ fontWeight: 600 }}>{p.transaction_reference}</span> },
+    { key: 'species', label: 'Species', render: p => p.species || '—' },
+    { key: 'quantity_kg', label: 'Qty', render: p => p.quantity_kg ? `${p.quantity_kg}kg` : '—' },
+    { key: 'lot_number', label: 'Lot #', render: p => p.lot_number || '—' },
+    { key: 'payout_amount_kes', label: 'Amount', render: p => <span style={{ fontWeight: 700, color: color.success }}>KES {(p.payout_amount_kes || 0).toLocaleString()}</span> },
+    { key: 'payout_status', label: 'Status', render: p => <Badge tone={{ paid: 'success', pending: 'warning', processing: 'info', failed: 'danger' }[p.payout_status] || 'neutral'}>{p.payout_status}</Badge> },
+    { key: 'payout_date', label: 'Payout Date', render: p => p.payout_date ? new Date(p.payout_date).toLocaleDateString() : '—' },
+  ];
+
   return (
     <Layout title="Payments" subtitle="Your earnings, pending payouts & settlement history">
       {loading ? (
-        <div style={{ textAlign:'center', padding:40, color:'#718096' }}>Loading payments...</div>
+        <div style={{ textAlign: 'center', padding: 40, color: color.textMuted }}>Loading payments...</div>
       ) : error ? (
-        <div style={{ background:'white', borderRadius:8, padding:24, border:'1px solid #fed7d7', color:'#9b2c2c' }}>{error}</div>
+        <Card style={{ borderColor: color.danger, color: color.danger }}>{error}</Card>
       ) : (
         <>
-          <div style={{ display:'flex', gap:16, flexWrap:'wrap', marginBottom:20 }}>
-            <StatCard label="Total Earned" value={`KES ${data.summary.total_earned_kes.toLocaleString()}`} color="#276749" />
-            <StatCard label="Pending" value={`KES ${data.summary.total_pending_kes.toLocaleString()}`} color="#9B2C2C" />
-            <StatCard label="Orders" value={data.summary.total_orders} />
-            <StatCard label="Consistency Score" value={data.summary.consistency_score != null ? `${data.summary.consistency_score}%` : '—'} />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: space(4), marginBottom: space(6) }}>
+            <StatCard label="Total Earned" value={`KES ${data.summary.total_earned_kes.toLocaleString()}`} icon={Wallet} tone="success" />
+            <StatCard label="Pending" value={`KES ${data.summary.total_pending_kes.toLocaleString()}`} icon={Clock} tone="danger" />
+            <StatCard label="Orders" value={data.summary.total_orders} icon={Package} />
+            <StatCard label="Consistency Score" value={data.summary.consistency_score != null ? `${data.summary.consistency_score}%` : '—'} icon={Gauge} />
           </div>
 
-          <div style={{ background:'white', borderRadius:8, padding:20, border:'1px solid #e2e8f0', marginBottom:20, fontSize:13 }}>
-            <div style={{ fontWeight:600, marginBottom:10, color:'#1a365d' }}>Settlement Account</div>
-            <div style={{ color:'#4a5568' }}>
+          <Card style={{ marginBottom: space(5) }}>
+            <CardHeader title="Settlement Account" />
+            <div style={{ fontSize: 13, color: color.text }}>
               {data.settlement_account ? (
                 <>
                   {data.settlement_type || 'Account'}: <b>{data.settlement_account}</b>{' '}
-                  {data.account_verified ? <span style={{ color:'#276749' }}>· Verified</span> : <span style={{ color:'#9b2c2c' }}>· Not verified</span>}
+                  {data.account_verified ? <Badge tone="success">Verified</Badge> : <Badge tone="danger">Not verified</Badge>}
                 </>
               ) : (
-                <span style={{ color:'#a0aec0' }}>No settlement account on file yet — contact an admin to set one up.</span>
+                <span style={{ color: color.textFaint }}>No settlement account on file yet — contact an admin to set one up.</span>
               )}
             </div>
-          </div>
+          </Card>
 
-          <div style={{ background:'white', borderRadius:8, padding:20, border:'1px solid #e2e8f0' }}>
-            <div style={{ fontWeight:600, marginBottom:16, color:'#1a365d' }}>Payout History</div>
-            <table style={{ width:'100%', borderCollapse:'collapse', fontSize:13 }}>
-              <thead><tr style={{ borderBottom:'2px solid #e2e8f0' }}>
-                {['Reference', 'Species', 'Qty', 'Lot #', 'Amount', 'Status', 'Payout Date'].map(h => (
-                  <th key={h} style={{ textAlign:'left', padding:'8px 12px', color:'#718096', fontWeight:500, fontSize:11, textTransform:'uppercase' }}>{h}</th>
-                ))}
-              </tr></thead>
-              <tbody>
-                {data.payout_history.map((p, i) => (
-                  <tr key={i} style={{ borderBottom:'1px solid #f7fafc' }}>
-                    <td style={{ padding:'8px 12px', fontWeight:500 }}>{p.transaction_reference}</td>
-                    <td style={{ padding:'8px 12px' }}>{p.species || '—'}</td>
-                    <td style={{ padding:'8px 12px' }}>{p.quantity_kg ? `${p.quantity_kg}kg` : '—'}</td>
-                    <td style={{ padding:'8px 12px' }}>{p.lot_number || '—'}</td>
-                    <td style={{ padding:'8px 12px', fontWeight:500, color:'#276749' }}>KES {(p.payout_amount_kes || 0).toLocaleString()}</td>
-                    <td style={{ padding:'8px 12px' }}>
-                      <span style={{ background: STATUS_COLOR[p.payout_status] || '#e2e8f0', padding:'2px 8px', borderRadius:20, fontSize:11 }}>{p.payout_status}</span>
-                    </td>
-                    <td style={{ padding:'8px 12px', color:'#718096' }}>{p.payout_date ? new Date(p.payout_date).toLocaleDateString() : '—'}</td>
-                  </tr>
-                ))}
-                {data.payout_history.length === 0 && <tr><td colSpan={7} style={{ padding:12, color:'#a0aec0' }}>No payouts yet.</td></tr>}
-              </tbody>
-            </table>
-          </div>
+          <Card padded={false}>
+            <div style={{ padding: `${space(5)} ${space(6)} 0` }}>
+              <CardHeader title="Payout History" />
+            </div>
+            <DataTable columns={columns} rows={data.payout_history} rowKey={p => p.transaction_reference} emptyMessage="No payouts yet." />
+          </Card>
         </>
       )}
     </Layout>
