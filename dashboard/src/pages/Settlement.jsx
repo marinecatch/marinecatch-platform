@@ -91,7 +91,7 @@ export default function Settlement() {
               <DataTable
                 columns={receivablesColumns}
                 rows={receivables}
-                rowKey={(r, i) => r.invoice_number || i}
+                rowKey={r => r.invoice_number}
                 emptyMessage="No outstanding receivables. Receivables are created when orders are delivered on credit terms."
               />
             </Card>
@@ -103,7 +103,7 @@ export default function Settlement() {
               <DataTable
                 columns={payablesColumns}
                 rows={pending}
-                rowKey={(r, i) => r.order_id || i}
+                rowKey={r => r.order_id}
                 emptyMessage="No pending supplier payments."
               />
             </Card>
