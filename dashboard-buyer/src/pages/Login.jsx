@@ -57,6 +57,7 @@ export default function Login() {
       <style>{`
         @media (max-width: 860px) {
           .mc-login-shell { flex-direction: column; }
+          .mc-login-left, .mc-login-right { box-sizing: border-box; }
           .mc-login-left { padding: 36px 24px 28px !important; min-height: 0 !important; }
           .mc-login-right { width: 100% !important; box-shadow: none !important; padding: 32px 24px !important; }
         }
