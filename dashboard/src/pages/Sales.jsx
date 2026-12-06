@@ -1,22 +1,19 @@
 // src/pages/Sales.jsx
 import { useEffect, useState } from 'react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, LineChart, Line, CartesianGrid } from 'recharts';
+import { Users, UserCheck, ShoppingBag, Package, UserPlus, UserX } from 'lucide-react';
 import Layout from '../components/Layout';
 import {
   getSalesOverview, getPipelineSummary, getLeadsByRole, getLeadSources, getLeadsTimeline, getRecentLeads,
 } from '../services/api';
-
-function StatCard({ label, value, color = '#0D2137' }) {
-  return (
-    <div style={{ background:'white', borderRadius:8, padding:'16px 18px', border:'1px solid #e2e8f0', flex:1, minWidth:150 }}>
-      <div style={{ fontSize:11, color:'#718096', textTransform:'uppercase', fontWeight:600, marginBottom:6 }}>{label}</div>
-      <div style={{ fontSize:22, fontWeight:700, color }}>{value}</div>
-    </div>
-  );
-}
+import { Card, CardHeader, StatCard, Badge, DataTable, inputStyle, color, space, font } from '@marinecatch/design-system';
 
 const FUNNEL_LABELS = { new: 'New', contacted: 'Contacted', qualified: 'Qualified', converted: 'Converted', not_interested: 'Not Interested' };
-const STATUS_COLORS = { new: '#bee3f8', contacted: '#fefcbf', qualified: '#e9d8fd', converted: '#c6f6d5', not_interested: '#fed7d7' };
+const STATUS_TONE = { new: 'info', contacted: 'warning', qualified: 'accent', converted: 'success', not_interested: 'danger' };
+
+const chartTooltipStyle = {
+  contentStyle: { background: color.surface, border: `1px solid ${color.border}`, borderRadius: 10, fontSize: 12.5, fontFamily: font.body },
+};
 
 export default function Sales() {
   const [overview, setOverview]   = useState(null);
@@ -50,117 +47,100 @@ export default function Sales() {
   const timelineData = Object.entries(timeline).sort().map(([day, count]) => ({ day: day.slice(5), count }));
   const roleData = Object.entries(byRole).map(([k, v]) => ({ name: k, count: v }));
 
+  const sourceColumns = [
+    { key: 'source', label: 'Source', render: r => <span style={{ fontWeight: 600 }}>{r.source}</span> },
+    { key: 'total', label: 'Total' },
+    { key: 'converted', label: 'Converted', render: r => <span style={{ color: color.success, fontWeight: 600 }}>{r.converted}</span> },
+  ];
+  const sourceRows = Object.keys(sources.sources_total || {}).map(src => ({
+    source: src, total: sources.sources_total[src], converted: sources.sources_converted[src] || 0,
+  }));
+
+  const leadColumns = [
+    { key: 'name', label: 'Name', render: r => <span style={{ fontWeight: 600, color: color.ink }}>{r.name}</span> },
+    { key: 'phone', label: 'Phone' },
+    { key: 'location', label: 'Location', render: r => r.location || '—' },
+    { key: 'interest', label: 'Interest', render: r => r.interest || '—' },
+    { key: 'utm_source', label: 'Source', render: r => r.utm_source || 'direct' },
+    { key: 'lead_status', label: 'Status', render: r => <Badge tone={STATUS_TONE[r.lead_status] || 'neutral'}>{FUNNEL_LABELS[r.lead_status] || r.lead_status}</Badge> },
+    { key: 'assigned_to', label: 'Assigned', render: r => r.assigned_to || '—' },
+  ];
+
   return (
     <Layout title="Sales & CRM" subtitle="Lead pipeline, source attribution & conversion">
       {loading ? (
-        <div style={{ textAlign:'center', padding:40, color:'#718096' }}>Loading sales data...</div>
+        <div style={{ textAlign: 'center', padding: 40, color: color.textMuted }}>Loading sales data...</div>
       ) : (
         <>
-          <div style={{ display:'flex', gap:16, flexWrap:'wrap', marginBottom:20 }}>
-            <StatCard label="Total Leads" value={overview.total_leads} />
-            <StatCard label="Converted" value={overview.total_converted} color="#276749" />
-            <StatCard label="Active Buyers" value={overview.total_active_buyers} color="#1D60AE" />
-            <StatCard label="Total Orders" value={overview.total_orders} />
-            <StatCard label="New This Week" value={overview.leads_this_week} />
-            <StatCard label="Unassigned" value={overview.unassigned_leads} color="#9B2C2C" />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: space(4), marginBottom: space(6) }}>
+            <StatCard label="Total Leads" value={overview.total_leads} icon={Users} />
+            <StatCard label="Converted" value={overview.total_converted} icon={UserCheck} tone="success" />
+            <StatCard label="Active Buyers" value={overview.total_active_buyers} icon={ShoppingBag} />
+            <StatCard label="Total Orders" value={overview.total_orders} icon={Package} />
+            <StatCard label="New This Week" value={overview.leads_this_week} icon={UserPlus} tone="accent" />
+            <StatCard label="Unassigned" value={overview.unassigned_leads} icon={UserX} tone="danger" />
           </div>
 
           {pipeline && (
-            <div style={{ marginBottom:20, background:'white', borderRadius:8, padding:20, border:'1px solid #e2e8f0' }}>
-              <div style={{ fontWeight:600, marginBottom:4, color:'#1a365d' }}>Conversion Funnel</div>
-              <div style={{ fontSize:12, color:'#718096', marginBottom:16 }}>{pipeline.total_leads} total leads · {pipeline.conversion_rate}% conversion rate</div>
+            <Card style={{ marginBottom: space(5) }}>
+              <CardHeader title="Conversion Funnel" subtitle={`${pipeline.total_leads} total leads · ${pipeline.conversion_rate}% conversion rate`} />
               <ResponsiveContainer width="100%" height={220}>
                 <BarChart data={funnelData}>
-                  <XAxis dataKey="name" tick={{ fontSize:12 }} />
-                  <YAxis tick={{ fontSize:12 }} allowDecimals={false} />
-                  <Tooltip />
-                  <Bar dataKey="count" fill="#1D60AE" radius={[4,4,0,0]} />
+                  <CartesianGrid strokeDasharray="3 3" stroke={color.border} vertical={false} />
+                  <XAxis dataKey="name" tick={{ fontSize: 12, fontFamily: font.body }} stroke={color.textFaint} />
+                  <YAxis tick={{ fontSize: 12, fontFamily: font.body }} stroke={color.textFaint} allowDecimals={false} />
+                  <Tooltip {...chartTooltipStyle} />
+                  <Bar dataKey="count" fill={color.chart[0]} radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
-            </div>
+            </Card>
           )}
 
-          <div style={{ display:'flex', gap:20, flexWrap:'wrap', marginBottom:20 }}>
-            <div style={{ background:'white', borderRadius:8, padding:20, border:'1px solid #e2e8f0', flex:'1 1 420px' }}>
-              <div style={{ fontWeight:600, marginBottom:16, color:'#1a365d' }}>Leads by Role</div>
+          <div style={{ display: 'flex', gap: space(5), flexWrap: 'wrap', marginBottom: space(5) }}>
+            <Card style={{ flex: '1 1 420px' }}>
+              <CardHeader title="Leads by Role" />
               <ResponsiveContainer width="100%" height={220}>
                 <BarChart data={roleData} layout="vertical">
-                  <XAxis type="number" tick={{ fontSize:12 }} allowDecimals={false} />
-                  <YAxis type="category" dataKey="name" tick={{ fontSize:12 }} width={90} />
-                  <Tooltip />
-                  <Bar dataKey="count" fill="#00B3F0" radius={[0,4,4,0]} />
+                  <CartesianGrid strokeDasharray="3 3" stroke={color.border} horizontal={false} />
+                  <XAxis type="number" tick={{ fontSize: 12, fontFamily: font.body }} stroke={color.textFaint} allowDecimals={false} />
+                  <YAxis type="category" dataKey="name" tick={{ fontSize: 12, fontFamily: font.body }} stroke={color.textFaint} width={90} />
+                  <Tooltip {...chartTooltipStyle} />
+                  <Bar dataKey="count" fill={color.chart[2]} radius={[0, 4, 4, 0]} />
                 </BarChart>
               </ResponsiveContainer>
-            </div>
+            </Card>
 
-            <div style={{ background:'white', borderRadius:8, padding:20, border:'1px solid #e2e8f0', flex:'1 1 420px' }}>
-              <div style={{ fontWeight:600, marginBottom:4, color:'#1a365d' }}>New Leads — Last 30 Days</div>
+            <Card style={{ flex: '1 1 420px' }}>
+              <CardHeader title="New Leads" subtitle="Last 30 days" />
               <ResponsiveContainer width="100%" height={220}>
                 <LineChart data={timelineData}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-                  <XAxis dataKey="day" tick={{ fontSize:11 }} />
-                  <YAxis tick={{ fontSize:11 }} allowDecimals={false} />
-                  <Tooltip />
-                  <Line type="monotone" dataKey="count" stroke="#2b6cb0" strokeWidth={2} dot={{ r:3 }} />
+                  <CartesianGrid strokeDasharray="3 3" stroke={color.border} />
+                  <XAxis dataKey="day" tick={{ fontSize: 11, fontFamily: font.body }} stroke={color.textFaint} />
+                  <YAxis tick={{ fontSize: 11, fontFamily: font.body }} stroke={color.textFaint} allowDecimals={false} />
+                  <Tooltip {...chartTooltipStyle} />
+                  <Line type="monotone" dataKey="count" stroke={color.primary} strokeWidth={2} dot={{ r: 3, fill: color.primary }} />
                 </LineChart>
               </ResponsiveContainer>
+            </Card>
+          </div>
+
+          <Card style={{ marginBottom: space(5) }} padded={false}>
+            <div style={{ padding: `${space(5)} ${space(6)} 0` }}>
+              <CardHeader title="Lead Sources" subtitle="Total vs. converted" />
             </div>
-          </div>
+            <DataTable columns={sourceColumns} rows={sourceRows} rowKey={r => r.source} emptyMessage="No source data yet." />
+          </Card>
 
-          <div style={{ background:'white', borderRadius:8, padding:20, border:'1px solid #e2e8f0', marginBottom:20 }}>
-            <div style={{ fontWeight:600, marginBottom:16, color:'#1a365d' }}>Lead Sources (Total / Converted)</div>
-            <table style={{ width:'100%', borderCollapse:'collapse', fontSize:13 }}>
-              <thead><tr style={{ borderBottom:'2px solid #e2e8f0' }}>
-                {['Source', 'Total', 'Converted'].map(h => (
-                  <th key={h} style={{ textAlign:'left', padding:'8px 12px', color:'#718096', fontWeight:500, fontSize:11, textTransform:'uppercase' }}>{h}</th>
-                ))}
-              </tr></thead>
-              <tbody>
-                {Object.keys(sources.sources_total || {}).map(src => (
-                  <tr key={src} style={{ borderBottom:'1px solid #f7fafc' }}>
-                    <td style={{ padding:'8px 12px', fontWeight:500 }}>{src}</td>
-                    <td style={{ padding:'8px 12px' }}>{sources.sources_total[src]}</td>
-                    <td style={{ padding:'8px 12px', color:'#276749' }}>{sources.sources_converted[src] || 0}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          <div style={{ background:'white', borderRadius:8, padding:20, border:'1px solid #e2e8f0' }}>
-            <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:16 }}>
-              <div style={{ fontWeight:600, color:'#1a365d' }}>Recent Leads</div>
-              <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} style={{ padding:'6px 10px', borderRadius:6, border:'1px solid #e2e8f0', fontSize:12 }}>
+          <Card padded={false}>
+            <div style={{ padding: `${space(5)} ${space(6)} 0`, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <CardHeader title="Recent Leads" />
+              <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} style={{ ...inputStyle, width: 'auto', marginBottom: space(4) }}>
                 <option value="">All statuses</option>
                 {Object.keys(FUNNEL_LABELS).map(k => <option key={k} value={k}>{FUNNEL_LABELS[k]}</option>)}
               </select>
             </div>
-            <table style={{ width:'100%', borderCollapse:'collapse', fontSize:13 }}>
-              <thead><tr style={{ borderBottom:'2px solid #e2e8f0' }}>
-                {['Name', 'Phone', 'Location', 'Interest', 'Source', 'Status', 'Assigned'].map(h => (
-                  <th key={h} style={{ textAlign:'left', padding:'8px 12px', color:'#718096', fontWeight:500, fontSize:11, textTransform:'uppercase' }}>{h}</th>
-                ))}
-              </tr></thead>
-              <tbody>
-                {leads.map(l => (
-                  <tr key={l.id} style={{ borderBottom:'1px solid #f7fafc' }}>
-                    <td style={{ padding:'8px 12px', fontWeight:500 }}>{l.name}</td>
-                    <td style={{ padding:'8px 12px' }}>{l.phone}</td>
-                    <td style={{ padding:'8px 12px' }}>{l.location || '—'}</td>
-                    <td style={{ padding:'8px 12px' }}>{l.interest || '—'}</td>
-                    <td style={{ padding:'8px 12px' }}>{l.utm_source || 'direct'}</td>
-                    <td style={{ padding:'8px 12px' }}>
-                      <span style={{ background: STATUS_COLORS[l.lead_status] || '#e2e8f0', padding:'2px 8px', borderRadius:20, fontSize:11 }}>
-                        {FUNNEL_LABELS[l.lead_status] || l.lead_status}
-                      </span>
-                    </td>
-                    <td style={{ padding:'8px 12px' }}>{l.assigned_to || '—'}</td>
-                  </tr>
-                ))}
-                {leads.length === 0 && <tr><td colSpan={7} style={{ padding:12, color:'#a0aec0' }}>No leads found.</td></tr>}
-              </tbody>
-            </table>
-          </div>
+            <DataTable columns={leadColumns} rows={leads} rowKey={r => r.id} emptyMessage="No leads found." />
+          </Card>
         </>
       )}
     </Layout>

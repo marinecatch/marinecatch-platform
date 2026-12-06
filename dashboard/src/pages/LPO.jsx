@@ -1,7 +1,9 @@
 // src/pages/LPO.jsx
 import { useEffect, useState } from 'react';
+import { Search } from 'lucide-react';
 import Layout from '../components/Layout';
 import { getLpos, getLpo, getPendingLpoRequests, fulfillLpoRequestItem, rejectLpoRequest } from '../services/api';
+import { Card, CardHeader, Badge, Button, Tabs, DataTable, inputStyle, color, space, font } from '@marinecatch/design-system';
 
 export default function LPO() {
   const [tab, setTab]         = useState('Orders');
@@ -56,129 +58,103 @@ export default function LPO() {
     }
   };
 
+  const orderColumns = [
+    { key: 'lpo_reference', label: 'LPO Ref', render: r => <span style={{ fontWeight: 600, color: color.ink }}>{r.lpo_reference}</span> },
+    { key: 'buyer_name', label: 'Buyer', render: r => r.buyer_name || '—' },
+    { key: 'species', label: 'Species', render: r => <span style={{ textTransform: 'capitalize' }}>{r.species}</span> },
+    { key: 'quantity_kg', label: 'Quantity', render: r => `${r.quantity_kg} kg` },
+    { key: 'total_kes', label: 'Total', render: r => <span style={{ fontWeight: 700 }}>KES {(r.total_kes || 0).toLocaleString()}</span> },
+    { key: 'payment_terms_days', label: 'Terms', render: r => `${r.payment_terms_days}d` },
+    { key: 'status', label: 'Status', render: r => <Badge tone="info">{r.status}</Badge> },
+    { key: 'created_at', label: 'Date', render: r => r.created_at ? new Date(r.created_at).toLocaleDateString() : '—' },
+  ];
+
+  const tabLabel = `Pending Requests${requests.length ? ` (${requests.length})` : ''}`;
+
   return (
     <Layout title="LPO Orders" subtitle="Institutional buyer Local Purchase Orders">
-      <div style={{ background:'white', borderRadius:8, padding:20, border:'1px solid #e2e8f0', marginBottom:20 }}>
-        <div style={{ fontWeight:600, marginBottom:12, color:'#1a365d' }}>Find Order by LPO Reference</div>
-        <div style={{ display:'flex', gap:8 }}>
+      <Card style={{ marginBottom: space(5) }}>
+        <CardHeader title="Find Order by LPO Reference" />
+        <div style={{ display: 'flex', gap: 8 }}>
           <input
             value={search}
             onChange={e => setSearch(e.target.value)}
             onKeyDown={e => e.key === 'Enter' && lookup()}
             placeholder="e.g. LPO-2026-0042"
-            style={{ flex:1, padding:'8px 12px', borderRadius:6, border:'1px solid #e2e8f0', fontSize:13 }}
+            style={{ ...inputStyle, flex: 1 }}
           />
-          <button onClick={lookup} style={{ padding:'8px 20px', borderRadius:6, border:'none', background:'#1D60AE', color:'white', fontWeight:600, cursor:'pointer', fontSize:13 }}>
-            Search
-          </button>
+          <Button onClick={lookup}><Search size={14} /> Search</Button>
         </div>
-        {detailErr && <div style={{ marginTop:12, color:'#9b2c2c', fontSize:13 }}>{detailErr}</div>}
+        {detailErr && <div style={{ marginTop: 12, color: color.danger, fontSize: 13 }}>{detailErr}</div>}
         {detail && (
-          <div style={{ marginTop:16, padding:16, background:'#f7fafc', borderRadius:6, fontSize:13, display:'grid', gridTemplateColumns:'repeat(3, 1fr)', gap:12 }}>
-            <div><b>Order ID</b><div>{detail.order_id}</div></div>
-            <div><b>LPO Ref</b><div>{detail.lpo_reference}</div></div>
-            <div><b>Species</b><div>{detail.species}</div></div>
-            <div><b>Quantity</b><div>{detail.quantity_kg}kg</div></div>
-            <div><b>Total</b><div>KES {(detail.total_kes || 0).toLocaleString()}</div></div>
-            <div><b>Payment Terms</b><div>{detail.payment_terms_days} days</div></div>
-            <div><b>Status</b><div>{detail.status}</div></div>
-            <div><b>Delivery Address</b><div>{detail.delivery_address || '—'}</div></div>
-            <div><b>Created</b><div>{detail.created_at ? new Date(detail.created_at).toLocaleString() : '—'}</div></div>
+          <div style={{
+            marginTop: space(4), padding: space(4), background: color.surfaceSunken, borderRadius: 8,
+            fontSize: 13, display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: space(3),
+          }}>
+            {[
+              ['Order ID', detail.order_id], ['LPO Ref', detail.lpo_reference], ['Species', detail.species],
+              ['Quantity', `${detail.quantity_kg}kg`], ['Total', `KES ${(detail.total_kes || 0).toLocaleString()}`],
+              ['Payment Terms', `${detail.payment_terms_days} days`], ['Status', detail.status],
+              ['Delivery Address', detail.delivery_address || '—'],
+              ['Created', detail.created_at ? new Date(detail.created_at).toLocaleString() : '—'],
+            ].map(([label, value]) => (
+              <div key={label}>
+                <div style={{ fontWeight: 700, fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em', color: color.textFaint, marginBottom: 2 }}>{label}</div>
+                <div>{value}</div>
+              </div>
+            ))}
           </div>
         )}
-      </div>
+      </Card>
 
-      <div style={{ display:'flex', gap:8, marginBottom:16, borderBottom:'1px solid #e2e8f0' }}>
-        {['Orders', `Pending Requests${requests.length ? ` (${requests.length})` : ''}`].map((t, i) => {
-          const key = i === 0 ? 'Orders' : 'Requests';
-          return (
-            <button key={key} onClick={() => setTab(key)} style={{
-              padding:'10px 16px', border:'none', background:'transparent', cursor:'pointer',
-              fontWeight: tab === key ? 600 : 400, color: tab === key ? '#1D60AE' : '#718096',
-              borderBottom: tab === key ? '2px solid #1D60AE' : '2px solid transparent', fontSize:13,
-            }}>{t}</button>
-          );
-        })}
-      </div>
+      <Tabs options={['Orders', tabLabel]} value={tab === 'Requests' ? tabLabel : tab} onChange={v => setTab(v === tabLabel ? 'Requests' : v)} />
 
       {loading ? (
-        <div style={{ textAlign:'center', padding:24, color:'#718096' }}>Loading...</div>
+        <div style={{ textAlign: 'center', padding: 24, color: color.textMuted }}>Loading...</div>
       ) : tab === 'Orders' ? (
-        <div style={{ background:'white', borderRadius:8, padding:20, border:'1px solid #e2e8f0' }}>
-          <div style={{ fontWeight:600, marginBottom:16, color:'#1a365d' }}>All LPO Orders</div>
-          <table style={{ width:'100%', borderCollapse:'collapse', fontSize:13 }}>
-            <thead><tr style={{ borderBottom:'2px solid #e2e8f0' }}>
-              {['LPO Ref', 'Buyer', 'Species', 'Quantity', 'Total', 'Terms', 'Status', 'Date'].map(h => (
-                <th key={h} style={{ textAlign:'left', padding:'8px 12px', color:'#718096', fontWeight:500, fontSize:11, textTransform:'uppercase' }}>{h}</th>
-              ))}
-            </tr></thead>
-            <tbody>
-              {orders.map(o => (
-                <tr key={o.order_id} style={{ borderBottom:'1px solid #f7fafc' }}>
-                  <td style={{ padding:'8px 12px', fontWeight:500 }}>{o.lpo_reference}</td>
-                  <td style={{ padding:'8px 12px' }}>{o.buyer_name || '—'}</td>
-                  <td style={{ padding:'8px 12px' }}>{o.species}</td>
-                  <td style={{ padding:'8px 12px' }}>{o.quantity_kg}kg</td>
-                  <td style={{ padding:'8px 12px', fontWeight:500 }}>KES {(o.total_kes || 0).toLocaleString()}</td>
-                  <td style={{ padding:'8px 12px' }}>{o.payment_terms_days}d</td>
-                  <td style={{ padding:'8px 12px' }}>
-                    <span style={{ background:'#bee3f8', padding:'2px 8px', borderRadius:20, fontSize:11 }}>{o.status}</span>
-                  </td>
-                  <td style={{ padding:'8px 12px', color:'#718096' }}>{o.created_at ? new Date(o.created_at).toLocaleDateString() : '—'}</td>
-                </tr>
-              ))}
-              {orders.length === 0 && <tr><td colSpan={8} style={{ padding:12, color:'#a0aec0' }}>No LPO orders yet.</td></tr>}
-            </tbody>
-          </table>
-        </div>
+        <Card padded={false}>
+          <DataTable columns={orderColumns} rows={orders} rowKey={r => r.order_id} emptyMessage="No LPO orders yet." />
+        </Card>
       ) : (
-        <div style={{ display:'flex', flexDirection:'column', gap:16 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: space(4) }}>
           {requests.map(r => (
-            <div key={r.id} style={{ background:'white', borderRadius:8, padding:20, border:'1px solid #e2e8f0' }}>
-              <div style={{ display:'flex', justifyContent:'space-between', marginBottom:12 }}>
+            <Card key={r.id}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: space(4), gap: 12, flexWrap: 'wrap' }}>
                 <div>
-                  <div style={{ fontWeight:600, color:'#1a365d' }}>{r.lpo_reference} — {r.buyer_name}</div>
-                  <div style={{ fontSize:12, color:'#718096' }}>
+                  <div style={{ fontFamily: font.display, fontWeight: 700, color: color.ink }}>{r.lpo_reference} — {r.buyer_name}</div>
+                  <div style={{ fontSize: 12, color: color.textMuted, marginTop: 2 }}>
                     {r.procurement_officer && `${r.procurement_officer} · `}
                     {r.payment_terms_days}d terms
                     {r.expected_fulfillment_date && ` · needed by ${r.expected_fulfillment_date}`}
                   </div>
                 </div>
-                <button onClick={() => rejectRequest(r.id)} style={{ border:'1px solid #fed7d7', background:'white', color:'#9b2c2c', padding:'6px 14px', borderRadius:6, cursor:'pointer', fontSize:12, height:'fit-content' }}>
+                <Button variant="danger" size="sm" onClick={() => rejectRequest(r.id)} style={{ height: 'fit-content' }}>
                   Reject Request
-                </button>
+                </Button>
               </div>
-              <table style={{ width:'100%', borderCollapse:'collapse', fontSize:13 }}>
-                <thead><tr style={{ borderBottom:'1px solid #f7fafc' }}>
-                  {['Species', 'Quantity', 'Notes', 'Status', ''].map(h => (
-                    <th key={h} style={{ textAlign:'left', padding:'6px 10px', color:'#718096', fontWeight:500, fontSize:11, textTransform:'uppercase' }}>{h}</th>
-                  ))}
-                </tr></thead>
-                <tbody>
-                  {r.items.map(it => (
-                    <tr key={it.id}>
-                      <td style={{ padding:'6px 10px', fontWeight:500 }}>{it.species}</td>
-                      <td style={{ padding:'6px 10px' }}>{it.quantity_kg}kg</td>
-                      <td style={{ padding:'6px 10px', color:'#718096' }}>{it.notes || '—'}</td>
-                      <td style={{ padding:'6px 10px' }}>
-                        {it.fulfilled_lot_id ? <span style={{ color:'#276749' }}>Fulfilled → Order #{it.resulting_order_id}</span> : <span style={{ color:'#9b2c2c' }}>Awaiting lot</span>}
-                      </td>
-                      <td style={{ padding:'6px 10px' }}>
-                        {!it.fulfilled_lot_id && (
-                          <button onClick={() => fulfillItem(it.id)} style={{ border:'none', background:'#1D60AE', color:'white', padding:'4px 12px', borderRadius:6, cursor:'pointer', fontSize:12 }}>
-                            Assign Lot
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {r.delivery_address && <div style={{ fontSize:12, color:'#718096', marginTop:10 }}>Deliver to: {r.delivery_address}</div>}
-              {r.notes && <div style={{ fontSize:12, color:'#718096', marginTop:4 }}>Notes: {r.notes}</div>}
-            </div>
+              <DataTable
+                rowKey={it => it.id}
+                rows={r.items}
+                emptyMessage="No line items."
+                columns={[
+                  { key: 'species', label: 'Species', render: it => <span style={{ fontWeight: 600, textTransform: 'capitalize' }}>{it.species}</span> },
+                  { key: 'quantity_kg', label: 'Quantity', render: it => `${it.quantity_kg} kg` },
+                  { key: 'notes', label: 'Notes', render: it => it.notes || '—' },
+                  { key: 'fulfilled', label: 'Status', render: it => it.fulfilled_lot_id
+                    ? <Badge tone="success">Fulfilled → Order #{it.resulting_order_id}</Badge>
+                    : <Badge tone="warning">Awaiting lot</Badge> },
+                  { key: 'action', label: '', render: it => !it.fulfilled_lot_id && (
+                    <Button size="sm" onClick={() => fulfillItem(it.id)}>Assign Lot</Button>
+                  ) },
+                ]}
+              />
+              {r.delivery_address && <div style={{ fontSize: 12, color: color.textMuted, marginTop: space(3) }}>Deliver to: {r.delivery_address}</div>}
+              {r.notes && <div style={{ fontSize: 12, color: color.textMuted, marginTop: 4 }}>Notes: {r.notes}</div>}
+            </Card>
           ))}
-          {requests.length === 0 && <div style={{ background:'white', borderRadius:8, padding:24, border:'1px solid #e2e8f0', color:'#a0aec0' }}>No pending LPO requests.</div>}
+          {requests.length === 0 && (
+            <Card style={{ color: color.textFaint, textAlign: 'center' }}>No pending LPO requests.</Card>
+          )}
         </div>
       )}
     </Layout>

@@ -1,217 +1,137 @@
 // src/pages/Orders.jsx
 import { useEffect, useState } from 'react';
-import { RefreshCw, Filter, ChevronDown } from 'lucide-react';
+import { RefreshCw, Filter, Package, Clock, Loader, Wallet } from 'lucide-react';
 import Layout from '../components/Layout';
 import { getOrders, updateOrderStatus } from '../services/api';
+import { Card, StatCard, Badge, Button, DataTable, color, space, inputStyle } from '@marinecatch/design-system';
 
-const BRAND = { blue:'#1D60AE', green:'#276749', navy:'#0D2137' };
-
-const STATUS_FLOW = [
-    'pending_payment',
-    'confirmed',
-    'processing',
-    'dispatched',
-    'delivered',
-    'completed'
-];
+const STATUS_FLOW = ['pending_payment', 'confirmed', 'processing', 'dispatched', 'delivered', 'completed'];
 
 const STATUS_LABELS = {
-    pending_payment: 'Pending Payment',
-    confirmed:       'Confirmed',
-    processing:      'Processing',
-    dispatched:      'Dispatched',
-    delivered:       'Delivered',
-    completed:       'Completed',
-    cancelled:       'Cancelled',
+  pending_payment: 'Pending Payment',
+  confirmed: 'Confirmed',
+  processing: 'Processing',
+  dispatched: 'Dispatched',
+  delivered: 'Delivered',
+  completed: 'Completed',
+  cancelled: 'Cancelled',
 };
 
-const STATUS_COLORS = {
-    pending_payment: { bg:'#FEFCBF', color:'#744210' },
-    confirmed:       { bg:'#BEE3F8', color:'#2C5282' },
-    processing:      { bg:'#E9D8FD', color:'#553C9A' },
-    dispatched:      { bg:'#B2F5EA', color:'#234E52' },
-    delivered:       { bg:'#C6F6D5', color:'#276749' },
-    completed:       { bg:'#C6F6D5', color:'#276749' },
-    cancelled:       { bg:'#FED7D7', color:'#742A2A' },
-};
-
-const StatusBadge = ({ status }) => {
-    const s = STATUS_COLORS[status] || { bg:'#E2E8F0', color:'#4A5568' };
-    return (
-        <span style={{ background:s.bg, color:s.color, padding:'3px 10px', borderRadius:20, fontSize:11, fontWeight:600, whiteSpace:'nowrap' }}>
-            {STATUS_LABELS[status] || status}
-        </span>
-    );
-};
-
-const PayBadge = ({ status }) => {
-    const map = {
-        paid:            { bg:'#C6F6D5', color:'#276749' },
-        unpaid:          { bg:'#FED7D7', color:'#742A2A' },
-        pending_payment: { bg:'#FEFCBF', color:'#744210' },
-    };
-    const s = map[status] || { bg:'#E2E8F0', color:'#4A5568' };
-    return (
-        <span style={{ background:s.bg, color:s.color, padding:'2px 8px', borderRadius:20, fontSize:11, fontWeight:600 }}>
-            {(status || '').replace(/_/g,' ')}
-        </span>
-    );
-};
+const PAY_TONE = { paid: 'success', unpaid: 'danger', pending_payment: 'warning' };
 
 const StatusTimeline = ({ currentStatus }) => {
-    const idx = STATUS_FLOW.indexOf(currentStatus);
-    return (
-        <div style={{ display:'flex', alignItems:'center', gap:4, flexWrap:'wrap', margin:'8px 0' }}>
-            {STATUS_FLOW.map((s, i) => (
-                <div key={s} style={{ display:'flex', alignItems:'center', gap:4 }}>
-                    <div style={{
-                        width:10, height:10, borderRadius:'50%',
-                        background: i <= idx ? BRAND.blue : '#e2e8f0',
-                        border: i === idx ? `2px solid ${BRAND.blue}` : 'none',
-                        flexShrink:0,
-                    }} title={STATUS_LABELS[s]} />
-                    {i < STATUS_FLOW.length - 1 && (
-                        <div style={{ width:16, height:2, background: i < idx ? BRAND.blue : '#e2e8f0' }} />
-                    )}
-                </div>
-            ))}
-            <span style={{ fontSize:11, color:'#718096', marginLeft:4 }}>{STATUS_LABELS[currentStatus] || currentStatus}</span>
+  const idx = STATUS_FLOW.indexOf(currentStatus);
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', margin: '4px 0' }}>
+      {STATUS_FLOW.map((s, i) => (
+        <div key={s} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <div style={{
+            width: 10, height: 10, borderRadius: '50%',
+            background: i <= idx ? color.primary : color.border,
+            border: i === idx ? `2px solid ${color.primary}` : 'none',
+            flexShrink: 0,
+          }} title={STATUS_LABELS[s]} />
+          {i < STATUS_FLOW.length - 1 && (
+            <div style={{ width: 16, height: 2, background: i < idx ? color.primary : color.border }} />
+          )}
         </div>
-    );
+      ))}
+      <span style={{ fontSize: 11, color: color.textFaint, marginLeft: 4 }}>{STATUS_LABELS[currentStatus] || currentStatus}</span>
+    </div>
+  );
 };
 
 export default function Orders() {
-    const [orders, setOrders]     = useState([]);
-    const [loading, setLoading]   = useState(true);
-    const [filter, setFilter]     = useState('');
-    const [updating, setUpdating] = useState(null);
-    const [selected, setSelected] = useState(null);
+  const [orders, setOrders]     = useState([]);
+  const [loading, setLoading]   = useState(true);
+  const [filter, setFilter]     = useState('');
+  const [updating, setUpdating] = useState(null);
 
-    const load = async () => {
-        setLoading(true);
-        try {
-            const res = await getOrders();
-            setOrders(res.data?.orders || res.data || []);
-        } catch(e) { console.error(e); }
-        finally { setLoading(false); }
-    };
+  const load = async () => {
+    setLoading(true);
+    try {
+      const res = await getOrders();
+      setOrders(res.data?.orders || res.data || []);
+    } catch (e) { console.error(e); }
+    finally { setLoading(false); }
+  };
 
-    useEffect(() => { load(); }, []);
+  useEffect(() => { load(); }, []);
 
-    const filtered = filter ? orders.filter(o => o.status === filter) : orders;
+  const filtered = filter ? orders.filter(o => o.status === filter) : orders;
 
-    const handleStatusUpdate = async (orderId, newStatus) => {
-        setUpdating(orderId);
-        try {
-            await updateOrderStatus(orderId, newStatus);
-            await load();
-        } catch(e) {
-            alert('Failed to update order status. Please try again.');
-        } finally {
-            setUpdating(null);
-        }
-    };
+  const handleStatusUpdate = async (orderId, newStatus) => {
+    setUpdating(orderId);
+    try {
+      await updateOrderStatus(orderId, newStatus);
+      await load();
+    } catch (e) {
+      alert('Failed to update order status. Please try again.');
+    } finally {
+      setUpdating(null);
+    }
+  };
 
-    const getNextStatus = (current) => {
-        const idx = STATUS_FLOW.indexOf(current);
-        if (idx === -1 || idx >= STATUS_FLOW.length - 1) return null;
-        return STATUS_FLOW[idx + 1];
-    };
+  const getNextStatus = (current) => {
+    const idx = STATUS_FLOW.indexOf(current);
+    if (idx === -1 || idx >= STATUS_FLOW.length - 1) return null;
+    return STATUS_FLOW[idx + 1];
+  };
 
-    const totalRevenue = orders
-        .filter(o => o.payment_status === 'paid')
-        .reduce((s, o) => s + (o.total_buyer_pays_kes || 0), 0);
+  const totalRevenue = orders
+    .filter(o => o.payment_status === 'paid')
+    .reduce((s, o) => s + (o.total_buyer_pays_kes || 0), 0);
 
-    return (
-        <Layout title="Orders" subtitle="All seafood orders across all channels">
-            <div style={{ display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:16, marginBottom:24 }}>
-                {[
-                    ['Total Orders',    orders.length,                                    BRAND.navy],
-                    ['Pending Payment', orders.filter(o => o.payment_status === 'unpaid' || o.payment_status === 'pending_payment').length, '#C05621'],
-                    ['In Progress',     orders.filter(o => ['confirmed','processing','dispatched'].includes(o.status)).length, BRAND.blue],
-                    ['Revenue (KES)',   `KES ${Math.round(totalRevenue).toLocaleString()}`, BRAND.green],
-                ].map(([label, value, color]) => (
-                    <div key={label} style={{ background:'white', borderRadius:8, padding:18, border:'1px solid #e2e8f0' }}>
-                        <div style={{ fontSize:11, color:'#718096', textTransform:'uppercase', letterSpacing:1 }}>{label}</div>
-                        <div style={{ fontSize:26, fontWeight:700, color, marginTop:4 }}>{value}</div>
-                    </div>
-                ))}
-            </div>
+  const columns = [
+    { key: 'order_number', label: 'Order', render: r => <span style={{ fontFamily: 'monospace', fontSize: 12 }}>{r.order_number}</span> },
+    { key: 'species', label: 'Species', render: r => <span style={{ fontWeight: 600, textTransform: 'capitalize' }}>{r.species}</span> },
+    { key: 'quantity_kg', label: 'Qty', render: r => `${r.quantity_kg} kg` },
+    { key: 'total_buyer_pays_kes', label: 'Total', render: r => <span style={{ fontWeight: 700, color: color.success }}>KES {(r.total_buyer_pays_kes || 0).toLocaleString()}</span> },
+    { key: 'buyer_name', label: 'Buyer', render: r => r.buyer_name || r.buyer_id },
+    { key: 'payment_status', label: 'Payment', render: r => <Badge tone={PAY_TONE[r.payment_status] || 'neutral'}>{(r.payment_status || '').replace(/_/g, ' ')}</Badge> },
+    { key: 'status', label: 'Progress', width: 220, render: r => <StatusTimeline currentStatus={r.status} /> },
+    { key: 'action', label: '', render: r => {
+      const nextStatus = getNextStatus(r.status);
+      const isUpdating = updating === r.id;
+      return nextStatus && r.status !== 'cancelled' ? (
+        <Button size="sm" disabled={isUpdating} onClick={() => handleStatusUpdate(r.id, nextStatus)}>
+          {isUpdating ? '...' : `Mark ${STATUS_LABELS[nextStatus]}`}
+        </Button>
+      ) : (
+        <span style={{ fontSize: 12, color: color.textFaint }}>
+          {r.status === 'completed' ? 'Complete' : r.status === 'cancelled' ? 'Cancelled' : '—'}
+        </span>
+      );
+    } },
+  ];
 
-            <div style={{ background:'white', borderRadius:8, padding:14, border:'1px solid #e2e8f0', marginBottom:16, display:'flex', gap:12, alignItems:'center' }}>
-                <Filter size={15} color="#a0aec0" />
-                <select value={filter} onChange={e => setFilter(e.target.value)}
-                    style={{ border:'1px solid #e2e8f0', borderRadius:6, padding:'7px 12px', fontSize:14, color:'#4a5568' }}>
-                    <option value="">All Orders</option>
-                    {Object.entries(STATUS_LABELS).map(([val, label]) => (
-                        <option key={val} value={val}>{label}</option>
-                    ))}
-                </select>
-                <button onClick={load} style={{ marginLeft:'auto', display:'flex', alignItems:'center', gap:6, padding:'7px 14px', background:'white', border:'1px solid #e2e8f0', borderRadius:6, cursor:'pointer', fontSize:13, color:'#4a5568' }}>
-                    <RefreshCw size={14} /> Refresh
-                </button>
-            </div>
+  return (
+    <Layout title="Orders" subtitle="All seafood orders across all channels">
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: space(4), marginBottom: space(6) }}>
+        <StatCard label="Total Orders" value={orders.length} icon={Package} />
+        <StatCard label="Pending Payment" value={orders.filter(o => o.payment_status === 'unpaid' || o.payment_status === 'pending_payment').length} icon={Clock} tone="danger" />
+        <StatCard label="In Progress" value={orders.filter(o => ['confirmed', 'processing', 'dispatched'].includes(o.status)).length} icon={Loader} />
+        <StatCard label="Revenue (KES)" value={`KES ${Math.round(totalRevenue).toLocaleString()}`} icon={Wallet} tone="success" />
+      </div>
 
-            <div style={{ background:'white', borderRadius:8, border:'1px solid #e2e8f0', overflow:'hidden' }}>
-                {loading ? (
-                    <div style={{ padding:40, textAlign:'center', color:'#718096' }}>Loading orders...</div>
-                ) : filtered.length === 0 ? (
-                    <div style={{ padding:40, textAlign:'center', color:'#718096' }}>No orders found.</div>
-                ) : (
-                    <table style={{ width:'100%', borderCollapse:'collapse' }}>
-                        <thead style={{ background:'#F7FAFC' }}>
-                            <tr>
-                                {['Order','Species','Qty','Total','Buyer','Payment','Progress','Action'].map(h => (
-                                    <th key={h} style={{ padding:'10px 14px', textAlign:'left', fontSize:11, color:'#718096', textTransform:'uppercase', letterSpacing:0.5, fontWeight:600, borderBottom:'1px solid #e2e8f0' }}>{h}</th>
-                                ))}
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {filtered.map(order => {
-                                const nextStatus = getNextStatus(order.status);
-                                const isUpdating = updating === order.id;
-                                return (
-                                    <tr key={order.id} style={{ borderBottom:'1px solid #f7fafc' }}
-                                        onMouseEnter={e => e.currentTarget.style.background='#FAFBFC'}
-                                        onMouseLeave={e => e.currentTarget.style.background='white'}>
-                                        <td style={{ padding:'12px 14px', fontSize:12, color:'#4a5568', fontFamily:'monospace' }}>{order.order_number}</td>
-                                        <td style={{ padding:'12px 14px', fontWeight:600, color:BRAND.navy, textTransform:'capitalize' }}>{order.species}</td>
-                                        <td style={{ padding:'12px 14px', fontSize:13 }}>{order.quantity_kg}kg</td>
-                                        <td style={{ padding:'12px 14px', fontWeight:600, color:BRAND.green }}>
-                                            {(order.total_buyer_pays_kes || 0).toLocaleString()}
-                                        </td>
-                                        <td style={{ padding:'12px 14px', fontSize:13 }}>{order.buyer_name || order.buyer_id}</td>
-                                        <td style={{ padding:'12px 14px' }}><PayBadge status={order.payment_status} /></td>
-                                        <td style={{ padding:'12px 14px', minWidth:200 }}>
-                                            <StatusTimeline currentStatus={order.status} />
-                                        </td>
-                                        <td style={{ padding:'12px 14px' }}>
-                                            {nextStatus && order.status !== 'cancelled' ? (
-                                                <button
-                                                    onClick={() => handleStatusUpdate(order.id, nextStatus)}
-                                                    disabled={isUpdating}
-                                                    style={{
-                                                        padding:'5px 10px',
-                                                        background: isUpdating ? '#a0aec0' : BRAND.blue,
-                                                        color:'white', border:'none', borderRadius:6,
-                                                        cursor: isUpdating ? 'not-allowed' : 'pointer',
-                                                        fontSize:12, fontWeight:500, whiteSpace:'nowrap',
-                                                    }}>
-                                                    {isUpdating ? '...' : `Mark ${STATUS_LABELS[nextStatus]}`}
-                                                </button>
-                                            ) : (
-                                                <span style={{ fontSize:12, color:'#a0aec0' }}>
-                                                    {order.status === 'completed' ? 'Complete' : order.status === 'cancelled' ? 'Cancelled' : '—'}
-                                                </span>
-                                            )}
-                                        </td>
-                                    </tr>
-                                );
-                            })}
-                        </tbody>
-                    </table>
-                )}
-            </div>
-        </Layout>
-    );
+      <Card style={{ marginBottom: space(4), display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+        <Filter size={15} color={color.textFaint} />
+        <select value={filter} onChange={e => setFilter(e.target.value)} style={{ ...inputStyle, width: 'auto', padding: '7px 12px' }}>
+          <option value="">All Orders</option>
+          {Object.entries(STATUS_LABELS).map(([val, label]) => <option key={val} value={val}>{label}</option>)}
+        </select>
+        <Button variant="ghost" size="sm" onClick={load} style={{ marginLeft: 'auto' }}>
+          <RefreshCw size={14} /> Refresh
+        </Button>
+      </Card>
+
+      <Card padded={false}>
+        {loading ? (
+          <div style={{ padding: 40, textAlign: 'center', color: color.textMuted }}>Loading orders...</div>
+        ) : (
+          <DataTable columns={columns} rows={filtered} rowKey={r => r.id} emptyMessage="No orders found." />
+        )}
+      </Card>
+    </Layout>
+  );
 }
