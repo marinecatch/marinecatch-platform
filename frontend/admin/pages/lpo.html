@@ -127,13 +127,53 @@
             </div>
         </div>
 
+                <!-- PENDING LPO REQUESTS (buyer-submitted, awaiting fulfillment) -->
+        <div class="card">
+            <div class="card-title">📝 Pending Purchase Order Requests</div>
+            <p style="font-size:13px; color:#718096; margin-bottom:12px;">
+                Submitted by buyers directly — assign real inventory lots to each item to create the order.
+            </p>
+            <div id="lpo-requests-list"><div class="loading"><div class="spinner"></div>Loading...</div></div>
+        </div>
+
         <!-- LPO LIST -->
         <div class="card">
             <div class="card-title">All LPO Orders</div>
             <div id="lpo-list"><div class="loading"><div class="spinner"></div>Loading...</div></div>
         </div>
-
     </main>
+</div>
+
+<!-- FULFILL LPO ITEM MODAL -->
+<div id="fulfill-modal" style="display:none; position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(0,0,0,0.5); z-index:1000; align-items:center; justify-content:center;">
+    <div style="background:white; border-radius:8px; padding:24px; width:420px; max-width:90%;">
+        <h3 style="margin-bottom:8px;">Assign Inventory Lot</h3>
+        <p id="fulfill-item-desc" style="font-size:13px; color:#718096; margin-bottom:16px;"></p>
+        <div class="form-group">
+            <label class="form-label">Matching Lots *</label>
+            <select id="fulfill-lot-select" class="form-control"><option value="">Loading lots...</option></select>
+        </div>
+        <div id="fulfill-error" style="color:#c53030; font-size:13px; margin-bottom:12px; display:none;"></div>
+        <div style="display:flex; gap:8px; justify-content:flex-end;">
+            <button class="btn btn-outline" onclick="closeFulfillModal()">Cancel</button>
+            <button class="btn btn-primary" onclick="submitFulfillItem()">Assign & Create Order</button>
+        </div>
+    </div>
+</div>
+
+<!-- REJECT LPO REQUEST MODAL -->
+<div id="reject-lpo-modal" style="display:none; position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(0,0,0,0.5); z-index:1000; align-items:center; justify-content:center;">
+    <div style="background:white; border-radius:8px; padding:24px; width:420px; max-width:90%;">
+        <h3 style="margin-bottom:16px;">Reject Purchase Order Request</h3>
+        <div class="form-group">
+            <label class="form-label">Reason *</label>
+            <textarea id="reject-lpo-reason" class="form-control" placeholder="Why is this request being rejected?"></textarea>
+        </div>
+        <div style="display:flex; gap:8px; justify-content:flex-end;">
+            <button class="btn btn-outline" onclick="closeRejectLpoModal()">Cancel</button>
+            <button class="btn btn-danger" onclick="submitRejectLpo()">Reject Request</button>
+        </div>
+    </div>
 </div>
 
 <script src="/admin/static/js/admin.js"></script>
@@ -262,8 +302,138 @@ async function loadLpoList() {
             </tbody></table></div>`;
 }
 
+let currentFulfillItem = null;
+let currentRejectRequestId = null;
+
+async function loadPendingLpoRequests() {
+    const data = await apiGet('/api/v1/lpo/requests/pending');
+    if (!data) return;
+    const requests = data.requests || [];
+
+    if (!requests.length) {
+        document.getElementById('lpo-requests-list').innerHTML =
+            '<div class="empty">No pending purchase order requests.</div>';
+        return;
+    }
+
+    document.getElementById('lpo-requests-list').innerHTML = requests.map(req => `
+        <div style="border:1px solid #e2e8f0; border-radius:8px; padding:14px; margin-bottom:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <div>
+                    <strong>${req.lpo_reference}</strong>
+                    <span style="color:#718096; font-size:13px;"> — ${req.buyer_name || 'Unknown buyer'}</span>
+                </div>
+                <div style="font-size:12px; color:#a0aec0;">Net ${req.payment_terms_days} days</div>
+            </div>
+            ${req.delivery_address ? `<div style="font-size:12px; color:#718096; margin-bottom:8px;">📍 ${req.delivery_address}</div>` : ''}
+            <table style="width:100%; font-size:13px;">
+                <thead><tr style="color:#718096; text-align:left;">
+                    <th>Species</th><th>Qty (kg)</th><th>Status</th><th></th>
+                </tr></thead>
+                <tbody>
+                ${req.items.map(item => `
+                    <tr style="border-top:1px solid #f7fafc;">
+                        <td style="padding:6px 0;">${item.species}</td>
+                        <td>${item.quantity_kg}</td>
+                        <td>${item.resulting_order_id
+                            ? `<span style="color:#276749;">✅ Order #${item.resulting_order_id}</span>`
+                            : '<span style="color:#d69e2e;">Awaiting lot</span>'}</td>
+                        <td>
+                            ${!item.resulting_order_id
+                                ? `<button class="btn btn-primary btn-sm" onclick='openFulfillModal(${JSON.stringify(item)})'>Assign Lot</button>`
+                                : ''}
+                        </td>
+                    </tr>
+                `).join('')}
+                </tbody>
+            </table>
+            <div style="margin-top:10px;">
+                <button class="btn btn-outline btn-sm" style="color:#c53030; border-color:#c53030;" onclick="openRejectLpoModal(${req.id})">Reject Entire Request</button>
+            </div>
+        </div>
+    `).join('');
+}
+
+function openFulfillModal(item) {
+    currentFulfillItem = item;
+    document.getElementById('fulfill-item-desc').textContent =
+        `${item.species} — ${item.quantity_kg}kg requested`;
+    document.getElementById('fulfill-error').style.display = 'none';
+
+    const matching = availableLots.filter(l =>
+        l.species.toLowerCase() === item.species.toLowerCase() && l.available_kg >= item.quantity_kg
+    );
+
+    const select = document.getElementById('fulfill-lot-select');
+    if (!matching.length) {
+        select.innerHTML = '<option value="">No lots with enough stock</option>';
+    } else {
+        select.innerHTML = matching.map(l =>
+            `<option value="${l.id}">${l.lot_number} — ${l.available_kg}kg @ KES ${l.selling_price_per_kg}/kg</option>`
+        ).join('');
+    }
+
+    document.getElementById('fulfill-modal').style.display = 'flex';
+}
+
+function closeFulfillModal() {
+    document.getElementById('fulfill-modal').style.display = 'none';
+    currentFulfillItem = null;
+}
+
+async function submitFulfillItem() {
+    const lotId = document.getElementById('fulfill-lot-select').value;
+    const errEl = document.getElementById('fulfill-error');
+    errEl.style.display = 'none';
+
+    if (!lotId) {
+        errEl.textContent = 'Please select a lot.';
+        errEl.style.display = 'block';
+        return;
+    }
+
+    const result = await apiPost(`/api/v1/lpo/requests/items/${currentFulfillItem.id}/fulfill`, {
+        lot_id: parseInt(lotId),
+    });
+
+    if (result && result.success) {
+        closeFulfillModal();
+        loadPendingLpoRequests();
+        loadLpoList();
+        alert(`✅ Order #${result.order_id} created — KES ${result.order_total_kes.toLocaleString()}`);
+    } else {
+        errEl.textContent = (result && result.detail) || 'Failed to assign lot.';
+        errEl.style.display = 'block';
+    }
+}
+
+function openRejectLpoModal(requestId) {
+    currentRejectRequestId = requestId;
+    document.getElementById('reject-lpo-reason').value = '';
+    document.getElementById('reject-lpo-modal').style.display = 'flex';
+}
+
+function closeRejectLpoModal() {
+    document.getElementById('reject-lpo-modal').style.display = 'none';
+    currentRejectRequestId = null;
+}
+
+async function submitRejectLpo() {
+    const reason = document.getElementById('reject-lpo-reason').value.trim();
+    if (!reason) { alert('Please enter a reason.'); return; }
+
+    const result = await apiPost(`/api/v1/lpo/requests/${currentRejectRequestId}/reject`, { reason });
+    if (result && result.success) {
+        closeRejectLpoModal();
+        loadPendingLpoRequests();
+    } else {
+        alert((result && result.detail) || 'Failed to reject request.');
+    }
+}
+
 loadBuyersAndLots();
 loadLpoList();
+loadPendingLpoRequests();
 </script>
 <!-- PROFILE MODAL -->
 <div id="profile-modal" style="display:none; position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(0,0,0,0.5); z-index:1000; align-items:center; justify-content:center;">
