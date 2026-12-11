@@ -262,62 +262,76 @@
             </div>
         </div>
 
-                <!-- PURCHASE ORDERS (LPO) TAB -->
+              <!-- PURCHASE ORDERS (LPO) TAB -->
         <div id="tab-lpo" style="display:none">
             <div class="card">
-                <div class="card-title">Submit a Purchase Order</div>
-                <p style="font-size:13px; color:#718096; margin-bottom:16px;">
+                <div class="card-title">📋 Submit a Purchase Order</div>
+                <p style="font-size:13px; color:#718096; margin-bottom:20px;">
                     For institutional orders with your own LPO reference and agreed payment terms.
                     Our team will confirm stock and process your order.
                 </p>
 
                 <div class="form-group">
-                    <label>Your LPO Reference *</label>
-                    <input type="text" id="lpo-reference" placeholder="e.g. LPO-2026-0142">
+                    <label style="font-size:13px; font-weight:600; color:#2d3748;">Your LPO Reference *</label>
+                    <input type="text" id="lpo-reference" placeholder="e.g. LPO-2026-0142"
+                        style="width:100%; padding:10px 12px; border:1px solid #e2e8f0; border-radius:6px; margin-top:4px;">
                 </div>
 
-                <div id="lpo-items">
-                    <div class="lpo-item-row" style="display:flex; gap:8px; margin-bottom:8px; align-items:center;">
-                        <input type="text" class="lpo-species" placeholder="Species (e.g. tuna)" style="flex:2;">
-                        <input type="number" class="lpo-qty" placeholder="Quantity (kg)" style="flex:1;">
-                        <button type="button" onclick="this.closest('.lpo-item-row').remove()" style="flex:0;">✕</button>
+                <div style="margin-top:16px;">
+                    <label style="font-size:13px; font-weight:600; color:#2d3748;">Items Requested *</label>
+                    <div id="lpo-items" style="margin-top:8px;">
+                        <div class="lpo-item-row" style="display:flex; gap:8px; margin-bottom:8px; align-items:center;">
+                            <input type="text" class="lpo-species" placeholder="Species (e.g. tuna)"
+                                style="flex:2; padding:10px 12px; border:1px solid #e2e8f0; border-radius:6px;">
+                            <input type="number" class="lpo-qty" placeholder="Qty (kg)"
+                                style="flex:1; padding:10px 12px; border:1px solid #e2e8f0; border-radius:6px;">
+                            <button type="button" onclick="this.closest('.lpo-item-row').remove()"
+                                style="flex:0; background:none; border:none; color:#c53030; font-size:16px; cursor:pointer; padding:0 8px;">✕</button>
+                        </div>
+                    </div>
+                    <button type="button" onclick="addLpoItemRow()" class="btn btn-outline btn-sm" style="margin-top:4px;">➕ Add another species</button>
+                </div>
+
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-top:20px;">
+                    <div class="form-group">
+                        <label style="font-size:13px; font-weight:600; color:#2d3748;">Procurement Officer</label>
+                        <input type="text" id="lpo-officer" placeholder="Optional"
+                            style="width:100%; padding:10px 12px; border:1px solid #e2e8f0; border-radius:6px; margin-top:4px;">
+                    </div>
+
+                    <div class="form-group">
+                        <label style="font-size:13px; font-weight:600; color:#2d3748;">Expected Fulfillment Date</label>
+                        <input type="date" id="lpo-date"
+                            style="width:100%; padding:10px 12px; border:1px solid #e2e8f0; border-radius:6px; margin-top:4px;">
+                    </div>
+
+                    <div class="form-group">
+                        <label style="font-size:13px; font-weight:600; color:#2d3748;">Payment Terms</label>
+                        <select id="lpo-terms"
+                            style="width:100%; padding:10px 12px; border:1px solid #e2e8f0; border-radius:6px; margin-top:4px; background:white;">
+                            <option value="0">Immediate</option>
+                            <option value="7" selected>Net 7</option>
+                            <option value="14">Net 14</option>
+                            <option value="30">Net 30</option>
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label style="font-size:13px; font-weight:600; color:#2d3748;">Delivery Address</label>
+                        <input type="text" id="lpo-address" placeholder="Where should we deliver this?"
+                            style="width:100%; padding:10px 12px; border:1px solid #e2e8f0; border-radius:6px; margin-top:4px;">
                     </div>
                 </div>
-                <button type="button" onclick="addLpoItemRow()" style="margin-bottom:16px;">➕ Add another species</button>
 
-                <div class="form-group">
-                    <label>Procurement Officer (optional)</label>
-                    <input type="text" id="lpo-officer" placeholder="Name of your procurement contact">
+                <div class="form-group" style="margin-top:16px;">
+                    <label style="font-size:13px; font-weight:600; color:#2d3748;">Notes</label>
+                    <textarea id="lpo-notes" placeholder="Any additional instructions"
+                        style="width:100%; padding:10px 12px; border:1px solid #e2e8f0; border-radius:6px; margin-top:4px; min-height:70px; font-family:inherit;"></textarea>
                 </div>
 
-                <div class="form-group">
-                    <label>Expected Fulfillment Date (optional)</label>
-                    <input type="date" id="lpo-date">
-                </div>
-
-                <div class="form-group">
-                    <label>Payment Terms</label>
-                    <select id="lpo-terms">
-                        <option value="0">Immediate</option>
-                        <option value="7" selected>Net 7</option>
-                        <option value="14">Net 14</option>
-                        <option value="30">Net 30</option>
-                    </select>
-                </div>
-
-                <div class="form-group">
-                    <label>Delivery Address</label>
-                    <input type="text" id="lpo-address" placeholder="Delivery address">
-                </div>
-
-                <div class="form-group">
-                    <label>Notes (optional)</label>
-                    <textarea id="lpo-notes" placeholder="Any additional instructions"></textarea>
-                </div>
-
-                <button class="btn btn-primary" onclick="submitLpoRequest()">Submit Purchase Order</button>
-                <div id="lpo-error" style="color:#c53030; margin-top:8px; display:none;"></div>
-                <div id="lpo-success" style="color:#276749; margin-top:8px; display:none;"></div>
+                <button class="btn btn-primary" onclick="submitLpoRequest()" style="margin-top:20px;">Submit Purchase Order</button>
+                <div id="lpo-error" style="color:#c53030; font-size:13px; margin-top:10px; display:none;"></div>
+                <div id="lpo-success" style="color:#276749; font-size:13px; margin-top:10px; display:none;"></div>
             </div>
 
             <div class="card">
@@ -445,19 +459,46 @@
     </div>
 </div>
 
-<button onclick="renderCart(); document.getElementById('cart-modal').style.display='flex'" style="position:fixed; bottom:20px; right:20px; z-index:999;">
+<button onclick="renderCart(); setPaymentTiming('pay_now'); document.getElementById('cart-modal').style.display='flex'" style="position:fixed; bottom:20px; right:20px; z-index:999;">
     🛒 Cart (<span id="cart-badge">0</span>)
 </button>
 
 <div id="cart-modal" class="modal">
     <div class="modal-box" style="width:480px;">
-        <h3>Your Cart</h3>
-        <div id="cart-items"></div>
-        <input id="cart-address" placeholder="Delivery address" style="width:100%; margin-top:12px;">
-        <input id="cart-phone" placeholder="M-Pesa phone number" style="width:100%; margin-top:8px;">
-        <div class="modal-actions" style="margin-top:16px;">
+        <h3 style="margin-bottom:4px;">🛒 Your Cart</h3>
+        <p style="font-size:13px; color:#718096; margin-bottom:16px;">Review your items and choose how you'd like to pay.</p>
+
+        <div id="cart-items" style="margin-bottom:16px;"></div>
+
+        <div class="form-group">
+            <label style="font-size:13px; font-weight:600; color:#2d3748;">Delivery Address *</label>
+            <input id="cart-address" placeholder="Where should we deliver this?" style="width:100%; padding:10px 12px; border:1px solid #e2e8f0; border-radius:6px; margin-top:4px;">
+        </div>
+
+        <div class="form-group" style="margin-top:12px;">
+            <label style="font-size:13px; font-weight:600; color:#2d3748;">How would you like to pay?</label>
+            <div style="display:flex; gap:8px; margin-top:6px;">
+                <button type="button" id="pay-now-btn" onclick="setPaymentTiming('pay_now')"
+                    style="flex:1; padding:10px; border-radius:6px; border:2px solid #2b6cb0; background:#2b6cb0; color:white; font-weight:600; cursor:pointer;">
+                    💳 Pay Now
+                </button>
+                <button type="button" id="pay-later-btn" onclick="setPaymentTiming('pay_on_delivery')"
+                    style="flex:1; padding:10px; border-radius:6px; border:2px solid #e2e8f0; background:white; color:#4a5568; font-weight:600; cursor:pointer;">
+                    🚚 Pay on Delivery
+                </button>
+            </div>
+        </div>
+
+        <div id="cart-phone-group" class="form-group" style="margin-top:12px;">
+            <label style="font-size:13px; font-weight:600; color:#2d3748;">M-Pesa Phone Number *</label>
+            <input id="cart-phone" placeholder="07XX XXX XXX" style="width:100%; padding:10px 12px; border:1px solid #e2e8f0; border-radius:6px; margin-top:4px;">
+        </div>
+
+        <div id="cart-error" style="color:#c53030; font-size:13px; margin-top:8px; display:none;"></div>
+
+        <div class="modal-actions" style="margin-top:20px;">
             <button class="btn btn-outline" onclick="document.getElementById('cart-modal').style.display='none'">Close</button>
-            <button class="btn btn-success" onclick="checkoutCart()">Checkout & Pay</button>
+            <button class="btn btn-success" id="checkout-submit-btn" onclick="checkoutCart()">Checkout & Pay Now</button>
         </div>
     </div>
 </div>
@@ -536,27 +577,76 @@ function removeFromCart(index) {
 function renderCart() {
     const el = document.getElementById('cart-items');
     if (!cart.length) {
-        el.innerHTML = '<div class="empty">Cart is empty.</div>';
+        el.innerHTML = '<div class="empty" style="padding:20px; text-align:center; color:#a0aec0;">Your cart is empty.</div>';
         return;
     }
     let total = 0;
-    el.innerHTML = cart.map((item, i) => {
+    const rows = cart.map((item, i) => {
         const lineTotal = item.quantity_kg * item.price_per_kg;
         total += lineTotal;
-        return `<div style="display:flex; justify-content:space-between; padding:8px 0; border-bottom:1px solid #eee;">
-            <span>${item.species} — ${item.quantity_kg}kg (${item.landing_site})</span>
-            <span>KES ${lineTotal.toLocaleString()} <button onclick="removeFromCart(${i})" style="margin-left:8px;">✕</button></span>
+        return `
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:10px 0; border-bottom:1px solid #f1f5f9;">
+            <div>
+                <div style="font-weight:600; color:#2d3748; text-transform:capitalize;">${item.species}</div>
+                <div style="font-size:12px; color:#718096;">${item.quantity_kg}kg · ${item.landing_site}</div>
+            </div>
+            <div style="display:flex; align-items:center; gap:10px;">
+                <span style="font-weight:600; color:#2b6cb0;">KES ${lineTotal.toLocaleString()}</span>
+                <button onclick="removeFromCart(${i})" title="Remove"
+                    style="background:none; border:none; color:#c53030; font-size:16px; cursor:pointer; padding:0 4px;">✕</button>
+            </div>
         </div>`;
-    }).join('') + `<div style="margin-top:12px; font-weight:bold;">Total: KES ${total.toLocaleString()}</div>`;
+    }).join('');
+
+    el.innerHTML = rows + `
+        <div style="display:flex; justify-content:space-between; margin-top:12px; padding-top:12px; border-top:2px solid #e2e8f0;">
+            <span style="font-weight:700; color:#2d3748;">Total</span>
+            <span style="font-weight:700; color:#2b6cb0; font-size:18px;">KES ${total.toLocaleString()}</span>
+        </div>`;
+}
+
+let currentPaymentTiming = 'pay_now';
+
+function setPaymentTiming(timing) {
+    currentPaymentTiming = timing;
+    const nowBtn   = document.getElementById('pay-now-btn');
+    const laterBtn = document.getElementById('pay-later-btn');
+    const phoneGroup = document.getElementById('cart-phone-group');
+    const submitBtn  = document.getElementById('checkout-submit-btn');
+
+    if (timing === 'pay_now') {
+        nowBtn.style.background = '#2b6cb0'; nowBtn.style.color = 'white'; nowBtn.style.borderColor = '#2b6cb0';
+        laterBtn.style.background = 'white'; laterBtn.style.color = '#4a5568'; laterBtn.style.borderColor = '#e2e8f0';
+        phoneGroup.style.display = 'block';
+        submitBtn.textContent = 'Checkout & Pay Now';
+    } else {
+        laterBtn.style.background = '#2b6cb0'; laterBtn.style.color = 'white'; laterBtn.style.borderColor = '#2b6cb0';
+        nowBtn.style.background = 'white'; nowBtn.style.color = '#4a5568'; nowBtn.style.borderColor = '#e2e8f0';
+        phoneGroup.style.display = 'none';
+        submitBtn.textContent = 'Place Order (Pay on Delivery)';
+    }
 }
 
 async function checkoutCart() {
     if (!token) { alert('Please log in first'); return; }
     if (!cart.length) { alert('Cart is empty'); return; }
 
-    const address = document.getElementById('cart-address').value;
-    const phone   = document.getElementById('cart-phone').value;
-    if (!address || !phone) { alert('Enter delivery address and phone number'); return; }
+    const errEl = document.getElementById('cart-error');
+    errEl.style.display = 'none';
+
+    const address = document.getElementById('cart-address').value.trim();
+    const phone   = document.getElementById('cart-phone').value.trim();
+
+    if (!address) {
+        errEl.textContent = 'Please enter a delivery address.';
+        errEl.style.display = 'block';
+        return;
+    }
+    if (currentPaymentTiming === 'pay_now' && !phone) {
+        errEl.textContent = 'Please enter your M-Pesa phone number to pay now.';
+        errEl.style.display = 'block';
+        return;
+    }
 
     try {
         const res = await fetch(`${API}/api/v1/orders/checkout-cart`, {
@@ -565,7 +655,8 @@ async function checkoutCart() {
             body: JSON.stringify({
                 items: cart.map(c => ({ lot_id: c.lot_id, quantity_kg: c.quantity_kg })),
                 delivery_address: address,
-                phone_number: phone,
+                phone_number: phone || null,
+                payment_timing: currentPaymentTiming,
             })
         });
         const data = await res.json();
@@ -883,9 +974,9 @@ function addLpoItemRow() {
     row.className = 'lpo-item-row';
     row.style.cssText = 'display:flex; gap:8px; margin-bottom:8px; align-items:center;';
     row.innerHTML = `
-        <input type="text" class="lpo-species" placeholder="Species (e.g. tuna)" style="flex:2;">
-        <input type="number" class="lpo-qty" placeholder="Quantity (kg)" style="flex:1;">
-        <button type="button" onclick="this.closest('.lpo-item-row').remove()" style="flex:0;">✕</button>
+        <input type="text" class="lpo-species" placeholder="Species (e.g. tuna)" style="flex:2; padding:10px 12px; border:1px solid #e2e8f0; border-radius:6px;">
+        <input type="number" class="lpo-qty" placeholder="Qty (kg)" style="flex:1; padding:10px 12px; border:1px solid #e2e8f0; border-radius:6px;">
+        <button type="button" onclick="this.closest('.lpo-item-row').remove()" style="flex:0; background:none; border:none; color:#c53030; font-size:16px; cursor:pointer; padding:0 8px;">✕</button>
     `;
     container.appendChild(row);
 }
@@ -948,9 +1039,9 @@ async function submitLpoRequest() {
             document.getElementById('lpo-notes').value = '';
             document.getElementById('lpo-items').innerHTML = `
                 <div class="lpo-item-row" style="display:flex; gap:8px; margin-bottom:8px; align-items:center;">
-                    <input type="text" class="lpo-species" placeholder="Species (e.g. tuna)" style="flex:2;">
-                    <input type="number" class="lpo-qty" placeholder="Quantity (kg)" style="flex:1;">
-                    <button type="button" onclick="this.closest('.lpo-item-row').remove()" style="flex:0;">✕</button>
+                    <input type="text" class="lpo-species" placeholder="Species (e.g. tuna)" style="flex:2; padding:10px 12px; border:1px solid #e2e8f0; border-radius:6px;">
+                    <input type="number" class="lpo-qty" placeholder="Qty (kg)" style="flex:1; padding:10px 12px; border:1px solid #e2e8f0; border-radius:6px;">
+                    <button type="button" onclick="this.closest('.lpo-item-row').remove()" style="flex:0; background:none; border:none; color:#c53030; font-size:16px; cursor:pointer; padding:0 8px;">✕</button>
                 </div>`;
             loadMyLpoRequests();
         } else {

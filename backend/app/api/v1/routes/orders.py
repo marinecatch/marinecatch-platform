@@ -188,7 +188,11 @@ class CartCheckout(BaseModel):
     items: List[CartItem]
     delivery_address: str
     notes: Optional[str] = None
-    phone_number: str
+    phone_number: Optional[str] = None
+    payment_timing: str = "pay_now"
+    # "pay_now"          — STK Push fired immediately at checkout
+    # "pay_on_delivery"  — orders created unpaid; admin uses
+    #                      Request Payment once order is delivered
 
 @router.post("/checkout-cart", status_code=201)
 async def checkout_cart(
@@ -222,6 +226,43 @@ async def checkout_cart(
         orders.append(order)
 
     combined_total = sum(o.total_kes for o in orders)
+
+    if payload.payment_timing == "pay_on_delivery":
+        # No STK Push — create unpaid PaymentTransaction records
+        # for each order. Admin will use Request Payment once
+        # the order is delivered.
+        transactions = []
+        for order in orders:
+            txn = create_payment_transaction(
+                db=db,
+                order=order,
+                payment_method=PaymentMethod.MPESA_STK,
+                payment_channel=PaymentChannel.MPESA,
+                payer_user_id=current_user.id,
+            )
+            if payload.phone_number:
+                txn.mpesa_phone_number = payload.phone_number
+            transactions.append(txn)
+        db.commit()
+
+        return {
+            "success": True,
+            "order_ids": [o.id for o in orders],
+            "combined_total_kes": combined_total,
+            "payment_timing": "pay_on_delivery",
+            "message": (
+                f"Order placed for KES {combined_total:,.0f}. "
+                f"Payment will be collected on delivery."
+            ),
+        }
+
+    # ── PAY NOW — existing immediate STK Push flow ──────────────
+    if not payload.phone_number:
+        raise HTTPException(
+            status_code=400,
+            detail="Phone number is required to pay now"
+        )
+
     cart_reference = f"MC-CART-{generate_transaction_reference(db).split('-')[-1]}"
 
     try:
@@ -257,6 +298,7 @@ async def checkout_cart(
         "order_ids": [o.id for o in orders],
         "combined_total_kes": combined_total,
         "checkout_request_id": checkout_id,
+        "payment_timing": "pay_now",
         "message": f"STK Push sent to {payload.phone_number} for KES {combined_total:,.0f}. Enter your PIN to complete payment.",
     }
 
