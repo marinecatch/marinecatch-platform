@@ -225,6 +225,41 @@ async def admin_request_payment(
     result = await initiate_stk_push(db, txn, payload.phone_number)
     return result
 
+class ConfirmPaymentRequest(BaseModel):
+    payment_method:    str  # cash, mpesa_manual, bank_transfer, card, credit_terms
+    payment_reference: Optional[str] = None
+    notes:             Optional[str] = None
+
+@router.post("/admin/confirm-payment/{order_id}")
+def admin_confirm_payment(
+    order_id: int,
+    payload:  ConfirmPaymentRequest,
+    current_user = Depends(get_current_user),
+    db: Session   = Depends(get_db),
+):
+    """
+    Admin manually records that an order has been paid, through
+    any channel — cash, bank transfer, card, manual M-Pesa entry,
+    or credit/net terms. Creates the payment record if none exists.
+    """
+    if current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Admin only")
+
+    txn = confirm_payment_manually(
+        db=db,
+        order_id=order_id,
+        confirmed_by=current_user.name,
+        payment_method=payload.payment_method,
+        payment_reference=payload.payment_reference,
+        notes=payload.notes,
+    )
+    return {
+        "success": True,
+        "transaction_reference": txn.transaction_reference,
+        "payment_status": txn.payment_status,
+        "message": f"Payment recorded via {payload.payment_method}.",
+    }
+
 # ── GET PAYMENT STATUS ────────────────────────────────────────────
 
 @router.get("/order/{order_id}")

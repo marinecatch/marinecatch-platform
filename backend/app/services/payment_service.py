@@ -351,50 +351,71 @@ def get_payment_by_order(db: Session, order_id: int) -> Optional[PaymentTransact
 
 
 # ── GET PAYMENT BY REFERENCE ──────────────────────────────────────
-def get_payment_by_reference(
-    db: Session, reference: str
-) -> Optional[PaymentTransaction]:
-    return db.query(PaymentTransaction).filter(
-        PaymentTransaction.transaction_reference == reference
-    ).first()
-
-
-# ── MANUAL PAYMENT CONFIRMATION (admin) ───────────────────────────
 def confirm_payment_manually(
-    db:           Session,
-    order_id:     int,
-    confirmed_by: str,
-    payment_method: str = "cash",
-    notes:        Optional[str] = None,
+    db:               Session,
+    order_id:         int,
+    confirmed_by:     str,
+    payment_method:   str = "cash",
+    payment_reference: Optional[str] = None,
+    notes:            Optional[str] = None,
 ) -> PaymentTransaction:
     """
-    Admin manually confirms a payment.
-    Used for: cash payments, bank transfers, institutional credit approval.
+    Admin manually confirms a payment through any channel.
+    Creates the PaymentTransaction if one doesn't already exist —
+    covers orders placed without going through the STK Push flow
+    (phone orders, WhatsApp, LPO, or any order where payment
+    happened outside the app).
     """
     order = db.query(Order).filter(Order.id == order_id).first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
 
-    # Get or create payment transaction
-    txn = get_payment_by_order(db, order_id)
-    if not txn:
+    if order.status in [OrderStatus.CANCELLED]:
         raise HTTPException(
-            status_code=404,
-            detail="No payment transaction found for this order"
+            status_code=400,
+            detail="Cannot confirm payment for a cancelled order"
         )
 
-    txn.payment_status = PaymentStatus.PAID
-    txn.confirmed_by   = confirmed_by
-    txn.paid_at        = datetime.now(timezone.utc)
-    txn.payout_status  = PayoutStatus.PENDING
-    txn.notes          = notes
+    txn = get_payment_by_order(db, order_id)
 
-    order.status         = OrderStatus.CONFIRMED
+    method_map = {
+        "cash":          (PaymentMethod.CASH, PaymentChannel.CASH),
+        "mpesa_manual":  (PaymentMethod.MPESA_PAYBILL, PaymentChannel.MPESA),
+        "bank_transfer": (PaymentMethod.BANK_TRANSFER, PaymentChannel.BANK),
+        "card":          (PaymentMethod.CARD_ONLINE, PaymentChannel.CARD),
+        "credit_terms":  (PaymentMethod.CREDIT_TERMS, PaymentChannel.CREDIT),
+    }
+    pm, pc = method_map.get(payment_method, (PaymentMethod.CASH, PaymentChannel.CASH))
+
+    if not txn:
+        txn = create_payment_transaction(
+            db=db,
+            order=order,
+            payment_method=pm,
+            payment_channel=pc,
+            payer_user_id=order.buyer_id,
+        )
+
+    txn.payment_status = (
+        PaymentStatus.ON_CREDIT if payment_method == "credit_terms" else PaymentStatus.PAID
+    )
+    txn.confirmed_by      = confirmed_by
+    txn.paid_at           = datetime.now(timezone.utc)
+    txn.payout_status     = PayoutStatus.PENDING
+    txn.payment_method    = pm
+    txn.payment_channel   = pc
+    if payment_reference:
+        txn.bank_reference = payment_reference
+    txn.notes = notes
+
+    if payment_method != "credit_terms":
+        order.status = OrderStatus.CONFIRMED
     order.reserved_until = None
 
     db.commit()
     db.refresh(txn)
     return txn
+
 # ── FISHER PAYOUT ─────────────────────────────────────────────────
 async def initiate_fisher_payout(
     db:       Session,
