@@ -15,8 +15,8 @@ export default function Layout({ children, title, subtitle, headerAction }) {
   const navSections = [
     { items: [
       { path: '/',       label: 'Marketplace',   icon: Store },
-      { path: '/cart',   label: 'Cart',          icon: ShoppingCart, badge: items.length || undefined },
       { path: '/orders', label: 'My Orders',     icon: Package },
+      { path: '/cart',   label: 'Cart',          icon: ShoppingCart, badge: items.length || undefined },
       { path: '/lpo',    label: 'LPO Request',   icon: FileText },
       { path: '/prices', label: 'Market Prices', icon: TrendingUp },
     ]},
