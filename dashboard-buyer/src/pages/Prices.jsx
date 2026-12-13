@@ -14,7 +14,6 @@ export default function Prices() {
   }, []);
 
   const platform = data?.platform_prices || [];
-  const bmu      = data?.bmu_intelligence || [];
 
   const platformColumns = [
     { key: 'species', label: 'Species', render: r => <span style={{ fontWeight: 600, textTransform: 'capitalize' }}>{r.species}</span> },
@@ -25,16 +24,8 @@ export default function Prices() {
     { key: 'active_lots', label: 'Active Lots' },
   ];
 
-  const bmuColumns = [
-    { key: 'species', label: 'Species', render: r => <span style={{ fontWeight: 600, textTransform: 'capitalize' }}>{r.species}</span> },
-    { key: 'local_name', label: 'Local Name', render: r => <span style={{ color: color.textMuted }}>{r.local_name || '—'}</span> },
-    { key: 'avg_kes', label: 'Avg KES/kg', render: r => `KES ${r.avg_kes}` },
-    { key: 'min_kes', label: 'Min', render: r => `KES ${r.min_kes}` },
-    { key: 'max_kes', label: 'Max', render: r => `KES ${r.max_kes}` },
-  ];
-
   return (
-    <Layout title="Market Prices" subtitle="Live platform prices and historical BMU reference prices, by species — negotiate with confidence">
+    <Layout title="Market Prices" subtitle="Live platform prices by species, across the marketplace right now">
       {loading ? (
         <div style={{ textAlign: 'center', padding: 40, color: color.textMuted }}>Loading price intelligence...</div>
       ) : (
@@ -60,13 +51,6 @@ export default function Prices() {
               <CardHeader title="Live Platform Prices — Detail" />
             </div>
             <DataTable columns={platformColumns} rows={platform} rowKey={r => r.species} emptyMessage="No lots currently available." />
-          </Card>
-
-          <Card padded={false}>
-            <div style={{ padding: '20px 20px 0' }}>
-              <CardHeader title="Historical Reference Prices (BMU Records)" subtitle="Kwale County BMU records 2024–2025 — useful for negotiating a fair price" />
-            </div>
-            <DataTable columns={bmuColumns} rows={bmu} rowKey={r => r.species} emptyMessage="No historical records." />
           </Card>
         </>
       )}
