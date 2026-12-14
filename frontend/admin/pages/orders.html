@@ -129,8 +129,46 @@
             <button class="btn btn-outline" onclick="closeShipModal()">Cancel</button>
             <button class="btn btn-primary" onclick="submitShipOrder()">Create Shipment</button>
         </div>
+     </div>
+</div>
+
+<!-- RECORD PAYMENT MODAL -->
+<div id="record-payment-modal" style="display:none; position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(0,0,0,0.5); z-index:1000; align-items:center; justify-content:center;">
+    <div style="background:white; border-radius:8px; padding:24px; width:440px; max-width:95%;">
+        <h3 style="margin-bottom:16px;">✅ Record Payment — Order #<span id="rp-order-id"></span></h3>
+
+        <div class="form-group">
+            <label style="font-size:13px; font-weight:600; color:#2d3748;">Payment Method *</label>
+            <select id="rp-method" class="form-control" style="width:100%; padding:10px 12px; border:1px solid #e2e8f0; border-radius:6px; margin-top:4px;" onchange="toggleReferenceField()">
+                <option value="cash">Cash</option>
+                <option value="mpesa_manual">M-Pesa (manual entry)</option>
+                <option value="bank_transfer">Bank Transfer</option>
+                <option value="card">Card</option>
+                <option value="credit_terms">Credit / Net Terms (due later)</option>
+            </select>
+        </div>
+
+        <div class="form-group" id="rp-reference-group" style="margin-top:12px; display:none;">
+            <label style="font-size:13px; font-weight:600; color:#2d3748;">Payment Reference</label>
+            <input type="text" id="rp-reference" placeholder="M-Pesa code, bank transaction ID, etc."
+                style="width:100%; padding:10px 12px; border:1px solid #e2e8f0; border-radius:6px; margin-top:4px;">
+        </div>
+
+        <div class="form-group" style="margin-top:12px;">
+            <label style="font-size:13px; font-weight:600; color:#2d3748;">Notes</label>
+            <textarea id="rp-notes" placeholder="Any context — who collected it, when, etc."
+                style="width:100%; padding:10px 12px; border:1px solid #e2e8f0; border-radius:6px; margin-top:4px; min-height:60px; font-family:inherit;"></textarea>
+        </div>
+
+        <div id="rp-error" style="color:var(--danger); font-size:13px; margin-top:10px; display:none;"></div>
+
+        <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:20px;">
+            <button class="btn btn-outline" onclick="closeRecordPaymentModal()">Cancel</button>
+            <button class="btn btn-primary" onclick="submitRecordPayment()">Record Payment</button>
+        </div>
     </div>
 </div>
+
     </main>
 </div>
 
@@ -217,6 +255,10 @@ function renderOrders(orders) {
                         onclick="requestPayment(${o.order_id})">
                         💰 Request Payment
                     </button>
+                    <button class="btn btn-outline btn-sm"
+                        onclick="openRecordPaymentModal(${o.order_id})">
+                        ✅ Record Payment
+                    </button>
                 </td>
                 </tr>`).join('')}
             </tbody>
@@ -281,6 +323,54 @@ let shipOrderId = null;
 let shipJobCount = 0;
 let partnersCache = [];
 let coolersCache = [];
+
+let recordPaymentOrderId = null;
+
+function openRecordPaymentModal(orderId) {
+    recordPaymentOrderId = orderId;
+    document.getElementById('rp-order-id').textContent = orderId;
+    document.getElementById('rp-method').value = 'cash';
+    document.getElementById('rp-reference').value = '';
+    document.getElementById('rp-notes').value = '';
+    document.getElementById('rp-error').style.display = 'none';
+    toggleReferenceField();
+    document.getElementById('record-payment-modal').style.display = 'flex';
+}
+
+function closeRecordPaymentModal() {
+    document.getElementById('record-payment-modal').style.display = 'none';
+    recordPaymentOrderId = null;
+}
+
+function toggleReferenceField() {
+    const method = document.getElementById('rp-method').value;
+    const group  = document.getElementById('rp-reference-group');
+    group.style.display = (method === 'mpesa_manual' || method === 'bank_transfer' || method === 'card') ? 'block' : 'none';
+}
+
+async function submitRecordPayment() {
+    const errEl = document.getElementById('rp-error');
+    errEl.style.display = 'none';
+
+    const method    = document.getElementById('rp-method').value;
+    const reference = document.getElementById('rp-reference').value.trim();
+    const notes     = document.getElementById('rp-notes').value.trim();
+
+    const result = await apiPost(`/api/v1/payments/admin/confirm-payment/${recordPaymentOrderId}`, {
+        payment_method: method,
+        payment_reference: reference || null,
+        notes: notes || null,
+    });
+
+    if (result && result.success) {
+        closeRecordPaymentModal();
+        loadOrders();
+        alert(`✅ ${result.message}`);
+    } else {
+        errEl.textContent = (result && result.detail) || 'Failed to record payment.';
+        errEl.style.display = 'block';
+    }
+}
 
 async function openShipModal(orderId) {
     shipOrderId = orderId;

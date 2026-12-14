@@ -123,11 +123,15 @@ async function loadPayouts() {
                                 ? p.days_since_payment + ' days'
                                 : '—'}</td>
                             <td>
-                                <button class="btn btn-accent btn-sm"
-                                    onclick="triggerPayout(${p.order_id})">
-                                    Pay Now
-                                </button>
-                            </td>
+                <button class="btn btn-accent btn-sm"
+                    onclick="triggerPayout(${p.order_id})">
+                    Pay Now
+                </button>
+                <button class="btn btn-outline btn-sm"
+                    onclick="openConfirmPayoutModal(${p.order_id}, '${p.fisher_name}')">
+                    ✅ Already Paid
+                </button>
+            </td>
                         </tr>`).join('')}
                     </tbody>
                 </table></div>`;
@@ -147,7 +151,85 @@ async function triggerPayout(orderId) {
 }
 
 loadPayouts();
+
+function openConfirmPayoutModal(orderId, fisherName) {
+    document.getElementById('cp-order-id').textContent = orderId;
+    document.getElementById('cp-fisher-name').textContent = fisherName;
+    document.getElementById('cp-method').value = 'cash';
+    document.getElementById('cp-reference').value = '';
+    document.getElementById('cp-notes').value = '';
+    document.getElementById('cp-error').style.display = 'none';
+    window.currentPayoutOrderId = orderId;
+    document.getElementById('confirm-payout-modal').style.display = 'flex';
+}
+
+function closeConfirmPayoutModal() {
+    document.getElementById('confirm-payout-modal').style.display = 'none';
+}
+
+async function submitConfirmPayout() {
+    const errEl = document.getElementById('cp-error');
+    errEl.style.display = 'none';
+
+    const method    = document.getElementById('cp-method').value;
+    const reference = document.getElementById('cp-reference').value.trim();
+    const notes     = document.getElementById('cp-notes').value.trim();
+
+    const result = await apiPost(`/api/v1/payments/admin/confirm-payout/${window.currentPayoutOrderId}`, {
+        payout_method: method,
+        payout_reference: reference || null,
+        notes: notes || null,
+    });
+
+    if (result && result.success) {
+        closeConfirmPayoutModal();
+        loadPayouts();
+        alert(`✅ ${result.message}`);
+    } else {
+        errEl.textContent = (result && result.detail) || 'Failed to record payout.';
+        errEl.style.display = 'block';
+    }
+}
 </script>
+
+          <!-- CONFIRM PAYOUT MODAL -->
+<div id="confirm-payout-modal" style="display:none; position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(0,0,0,0.5); z-index:1000; align-items:center; justify-content:center;">
+    <div style="background:white; border-radius:8px; padding:24px; width:420px; max-width:95%;">
+        <h3 style="margin-bottom:4px;">✅ Confirm Payout Already Paid</h3>
+        <p style="font-size:13px; color:#718096; margin-bottom:16px;">
+            Order #<span id="cp-order-id"></span> — <span id="cp-fisher-name"></span>
+        </p>
+
+        <div class="form-group">
+            <label style="font-size:13px; font-weight:600; color:#2d3748;">How was it paid? *</label>
+            <select id="cp-method" class="form-control" style="width:100%; padding:10px 12px; border:1px solid #e2e8f0; border-radius:6px; margin-top:4px;">
+                <option value="cash">Cash</option>
+                <option value="mpesa_manual">M-Pesa (manual send)</option>
+                <option value="bank_transfer">Bank Transfer</option>
+            </select>
+        </div>
+
+        <div class="form-group" style="margin-top:12px;">
+            <label style="font-size:13px; font-weight:600; color:#2d3748;">Reference (optional)</label>
+            <input type="text" id="cp-reference" placeholder="M-Pesa code, receipt number, etc."
+                style="width:100%; padding:10px 12px; border:1px solid #e2e8f0; border-radius:6px; margin-top:4px;">
+        </div>
+
+        <div class="form-group" style="margin-top:12px;">
+            <label style="font-size:13px; font-weight:600; color:#2d3748;">Notes</label>
+            <textarea id="cp-notes" placeholder="Who paid, when, any context"
+                style="width:100%; padding:10px 12px; border:1px solid #e2e8f0; border-radius:6px; margin-top:4px; min-height:60px; font-family:inherit;"></textarea>
+        </div>
+
+        <div id="cp-error" style="color:var(--danger); font-size:13px; margin-top:10px; display:none;"></div>
+
+        <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:20px;">
+            <button class="btn btn-outline" onclick="closeConfirmPayoutModal()">Cancel</button>
+            <button class="btn btn-primary" onclick="submitConfirmPayout()">Confirm Payout</button>
+        </div>
+    </div>
+</div>
+
 <!-- PROFILE MODAL -->
 <div id="profile-modal" style="display:none; position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(0,0,0,0.5); z-index:1000; align-items:center; justify-content:center;">
     <div style="background:white; border-radius:8px; padding:24px; width:480px; max-width:90%; max-height:85vh; overflow-y:auto; position:relative;">

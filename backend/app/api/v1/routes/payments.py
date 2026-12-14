@@ -260,7 +260,49 @@ def admin_confirm_payment(
         "message": f"Payment recorded via {payload.payment_method}.",
     }
 
-# ── GET PAYMENT STATUS ────────────────────────────────────────────
+
+class ConfirmPayoutRequest(BaseModel):
+    payout_method:    str = "cash"  # cash, mpesa_manual, bank_transfer
+    payout_reference: Optional[str] = None
+    notes:            Optional[str] = None
+
+@router.post("/admin/confirm-payout/{order_id}")
+def admin_confirm_payout(
+    order_id: int,
+    payload:  ConfirmPayoutRequest,
+    current_user = Depends(get_current_user),
+    db: Session   = Depends(get_db),
+):
+    """
+    Admin manually records that a fisher/supplier payout already
+    happened outside the automated B2C flow — cash paid in person
+    at the same time as the sale, manual M-Pesa send, or bank
+    transfer. Covers the real-world case where payout and payment
+    collection happen together at point of sale, with the digital
+    record only entered afterward.
+    """
+    if current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Admin only")
+
+    from app.services.payment_service import confirm_fisher_payout_manually
+
+    txn = confirm_fisher_payout_manually(
+        db=db,
+        order_id=order_id,
+        confirmed_by=current_user.name,
+        payout_method=payload.payout_method,
+        payout_reference=payload.payout_reference,
+        notes=payload.notes,
+    )
+    return {
+        "success": True,
+        "payout_reference": txn.payout_reference,
+        "payout_status": txn.payout_status,
+        "message": f"Fisher payout recorded via {payload.payout_method}.",
+    }
+
+
+             # ── GET PAYMENT STATUS ────────────────────────────────────────
 
 @router.get("/order/{order_id}")
 def get_payment_status(

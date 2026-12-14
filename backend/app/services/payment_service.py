@@ -538,3 +538,46 @@ async def initiate_fisher_payout(
             status_code=502,
             detail=f"B2C payout failed: {str(e)}"
         )
+
+
+def confirm_fisher_payout_manually(
+    db:               Session,
+    order_id:         int,
+    confirmed_by:     str,
+    payout_method:    str = "cash",
+    # cash, mpesa_manual, bank_transfer
+    payout_reference: Optional[str] = None,
+    notes:            Optional[str] = None,
+) -> PaymentTransaction:
+    """
+    Admin manually confirms a fisher payout that happened outside
+    the automated B2C flow — cash paid in person, a manual M-Pesa
+    send, or bank transfer. Covers the same real-world gap as
+    confirm_payment_manually(), but for the supplier/fisher side
+    of the transaction.
+    """
+    order = db.query(Order).filter(Order.id == order_id).first()
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    txn = get_payment_by_order(db, order_id)
+    if not txn:
+        raise HTTPException(
+            status_code=404,
+            detail="No payment transaction found for this order — buyer payment must be recorded first"
+        )
+
+    if txn.payout_status == PayoutStatus.PAID:
+        raise HTTPException(status_code=400, detail="This payout is already marked as paid")
+
+    txn.payout_status    = PayoutStatus.PAID
+    txn.payout_date       = datetime.now(timezone.utc)
+    txn.payout_reference  = payout_reference or f"MANUAL-{payout_method.upper()}"
+    txn.confirmed_by      = confirmed_by
+    if notes:
+        existing_notes = txn.notes or ""
+        txn.notes = f"{existing_notes}\n[Payout] {notes}".strip()
+
+    db.commit()
+    db.refresh(txn)
+    return txn    
