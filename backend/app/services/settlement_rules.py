@@ -6,6 +6,7 @@ are separate questions. A lot MarineCatch bought on credit is still
 MarineCatch-owned; the unpaid purchase is a payable created at intake,
 not a payout created when the fish is sold.
 """
+from decimal import Decimal, ROUND_HALF_UP
 
 # MarineCatch already bought these lots, so no share of the sale is owed
 BOUGHT_BY_MARINECATCH = ("marinecatch_owned", "contract_reserved")
@@ -34,3 +35,60 @@ def may_queue_payout(supplier_amount, payout_status, order_status):
 def may_confirm_order(order_status):
     """A payment advances an unpaid order; it never rewinds a later one."""
     return _value(order_status) in ("pending_payment", "payment_failed")
+
+# ── LEDGER PLAN ───────────────────────────────────────────────────
+
+CENT = Decimal("0.01")
+
+
+def money(v):
+    return Decimal(str(v or 0)).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def obligation_status(amount, allocated):
+    if allocated >= amount:
+        return "paid"
+    return "partially_paid" if allocated > 0 else "open"
+
+
+def _allocate(amount, offers):
+    """Spread (payment_id, value) offers over a debt, never past its amount."""
+    out, left = [], amount
+    for payment_id, value in offers:
+        part = min(money(value), left)
+        if part > 0:
+            out.append((payment_id, part))
+            left -= part
+    return out
+
+
+def plan_order_ledger(order_status, total_kes, net_to_seller_kes,
+                      ownership_type, payments):
+    """
+    What the ledger should hold for one order.
+
+    payments: inbound rows with id, payment_status, payout_status,
+    total_amount and supplier_amount.
+    Returns {basis: (amount, [(payment_id, allocated), ...])}.
+    """
+    if _value(order_status) in ("cancelled", "refunded"):
+        return {}
+
+    paid = [p for p in payments if _value(p.payment_status) == "paid"]
+    total = money(total_kes)
+    received = sum((money(p.total_amount) for p in paid), Decimal("0"))
+    delivered = _value(order_status) in ("delivered", "completed")
+    plan = {}
+
+    # Buyer's debt: appears on delivery, or earlier if they have paid
+    if total > 0 and (delivered or received > 0):
+        plan["sale"] = (total, _allocate(total, [(p.id, p.total_amount) for p in paid]))
+
+    # Supplier's share: owed only once the buyer has paid in full
+    share = money(split_sale(ownership_type, total_kes, net_to_seller_kes, 0)[0])
+    if total > 0 and received >= total and share > 0:
+        sent = [(p.id, p.supplier_amount) for p in paid
+                if _value(p.payout_status) == "paid"]
+        plan["supplier_share"] = (share, _allocate(share, sent))
+
+    return plan

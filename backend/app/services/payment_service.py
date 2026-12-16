@@ -33,7 +33,7 @@ from app.services.inventory_service import release_stock
 from app.services.settlement_rules import (
     split_sale, may_queue_payout, may_confirm_order
 )
-
+from app.services.ledger_service import sync_ledger_safely
 
 
 # ── TRANSACTION REFERENCE GENERATOR ──────────────────────────────
@@ -240,6 +240,8 @@ def handle_mpesa_callback(
                 order.reserved_until = None
 
         db.commit()
+        for txn in txns:
+            sync_ledger_safely(db, txn.order_id)
         return {
             "status":  "success",
             "receipt": receipt,
@@ -308,6 +310,7 @@ def handle_mpesa_b2c_callback(
             txn.payout_reference = receipt
 
         db.commit()
+        sync_ledger_safely(db, txn.order_id)
         return {"status": "success", "receipt": receipt}
     else:
         txn.payout_status = PayoutStatus.FAILED
@@ -431,6 +434,7 @@ def confirm_payment_manually(
     order.reserved_until = None
 
     db.commit()
+    sync_ledger_safely(db, order_id)
     db.refresh(txn)
     return txn
 
@@ -598,5 +602,6 @@ def confirm_fisher_payout_manually(
         txn.notes = f"{existing_notes}\n[Payout] {notes}".strip()
 
     db.commit()
+    sync_ledger_safely(db, order_id)
     db.refresh(txn)
     return txn    

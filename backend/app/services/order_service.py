@@ -30,7 +30,7 @@ from app.services.inventory_service import (
     release_stock,
     calculate_order_value,
 )
-
+from app.services.ledger_service import sync_ledger_safely
 
 # ── PLACE ORDER ───────────────────────────────────────────────────
 def place_order(
@@ -225,6 +225,7 @@ def cancel_order(
     order.updated_by = cancelled_by
 
     db.commit()
+    sync_ledger_safely(db, order_id)
     db.refresh(order)
     return order
 
@@ -323,5 +324,6 @@ def update_order_status(
     order.updated_by = updated_by
 
     db.commit()
+    sync_ledger_safely(db, order_id)
     db.refresh(order)
     return order
