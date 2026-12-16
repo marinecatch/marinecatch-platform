@@ -9,11 +9,15 @@ const SPECIES = ['Octopus', 'Red Snapper', 'Kingfish', 'Tuna', 'Lobster', 'Prawn
 const CONDITIONS = ['fresh', 'iced', 'frozen'];
 const FORMS = ['whole_ungutted', 'whole_gutted', 'fillet', 'live'];
 
+const today = () => new Date().toISOString().slice(0, 10);
+
 export default function LogCatch() {
   const navigate = useNavigate();
   const [form, setForm] = useState({
     species: '', weight_kg: '', selling_price_per_kg: '', landing_site: '',
-    condition: 'fresh', product_form: 'whole_ungutted', vessel_reg: '', gear_type: '', notes: '',
+    catch_date: today(), condition: 'fresh', product_form: 'whole_ungutted',
+    landing_date: '', vessel_name: '', vessel_reg: '', bmu_reference: '',
+    gear_type: '', min_price_per_kg: '', notes: '',
   });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError]   = useState('');
@@ -24,8 +28,8 @@ export default function LogCatch() {
   const submit = async (e) => {
     e.preventDefault();
     setError(''); setSuccess(null);
-    if (!form.species || !form.weight_kg || !form.selling_price_per_kg || !form.landing_site) {
-      setError('Species, weight, price and landing site are required.');
+    if (!form.species || !form.weight_kg || !form.selling_price_per_kg || !form.landing_site || !form.catch_date) {
+      setError('Species, weight, price, landing site and catch date are required.');
       return;
     }
     setSubmitting(true);
@@ -35,14 +39,24 @@ export default function LogCatch() {
         weight_kg: parseFloat(form.weight_kg),
         selling_price_per_kg: parseFloat(form.selling_price_per_kg),
         landing_site: form.landing_site,
+        catch_date: form.catch_date,
         condition: form.condition,
         product_form: form.product_form,
+        landing_date: form.landing_date || undefined,
+        vessel_name: form.vessel_name || undefined,
         vessel_reg: form.vessel_reg || undefined,
+        bmu_reference: form.bmu_reference || undefined,
         gear_type: form.gear_type || undefined,
+        min_price_per_kg: form.min_price_per_kg ? parseFloat(form.min_price_per_kg) : undefined,
         notes: form.notes || undefined,
       });
       setSuccess(res.data);
-      setForm({ species: '', weight_kg: '', selling_price_per_kg: '', landing_site: form.landing_site, condition: 'fresh', product_form: 'whole_ungutted', vessel_reg: form.vessel_reg, gear_type: form.gear_type, notes: '' });
+      setForm({
+        species: '', weight_kg: '', selling_price_per_kg: '', landing_site: form.landing_site,
+        catch_date: today(), condition: 'fresh', product_form: 'whole_ungutted',
+        landing_date: '', vessel_name: form.vessel_name, vessel_reg: form.vessel_reg, bmu_reference: '',
+        gear_type: form.gear_type, min_price_per_kg: '', notes: '',
+      });
     } catch (err) {
       setError(err.response?.data?.detail || 'Could not log this catch. Please check the details and try again.');
     } finally {
@@ -73,6 +87,12 @@ export default function LogCatch() {
               <FormField label="Price per kg (KES) *">
                 <input type="number" step="1" min="0" value={form.selling_price_per_kg} onChange={set('selling_price_per_kg')} style={inputStyle} required />
               </FormField>
+              <FormField label="Catch date *">
+                <input type="date" value={form.catch_date} onChange={set('catch_date')} max={today()} style={inputStyle} required />
+              </FormField>
+              <FormField label="Landing date">
+                <input type="date" value={form.landing_date} onChange={set('landing_date')} max={today()} style={inputStyle} placeholder="Same as catch date if blank" />
+              </FormField>
               <FormField label="Condition">
                 <select value={form.condition} onChange={set('condition')} style={inputStyle}>
                   {CONDITIONS.map(c => <option key={c} value={c}>{c}</option>)}
@@ -83,11 +103,20 @@ export default function LogCatch() {
                   {FORMS.map(f => <option key={f} value={f}>{f.replace(/_/g, ' ')}</option>)}
                 </select>
               </FormField>
+              <FormField label="Vessel name">
+                <input value={form.vessel_name} onChange={set('vessel_name')} placeholder="e.g. Baraka II" style={inputStyle} />
+              </FormField>
               <FormField label="Vessel registration">
                 <input value={form.vessel_reg} onChange={set('vessel_reg')} style={inputStyle} />
               </FormField>
               <FormField label="Gear type">
                 <input value={form.gear_type} onChange={set('gear_type')} placeholder="e.g. handline, gillnet" style={inputStyle} />
+              </FormField>
+              <FormField label="BMU reference">
+                <input value={form.bmu_reference} onChange={set('bmu_reference')} placeholder="Beach Management Unit record no." style={inputStyle} />
+              </FormField>
+              <FormField label="Minimum price per kg (KES)">
+                <input type="number" step="1" min="0" value={form.min_price_per_kg} onChange={set('min_price_per_kg')} placeholder="Floor price — won't sell below this" style={inputStyle} />
               </FormField>
             </div>
 
