@@ -30,6 +30,10 @@ from app.models.payment import (
 from app.models.order import Order, OrderStatus
 from app.models.inventory_lot import InventoryLot
 from app.services.inventory_service import release_stock
+from app.services.settlement_rules import (
+    split_sale, may_queue_payout, may_confirm_order
+)
+
 
 
 # ── TRANSACTION REFERENCE GENERATOR ──────────────────────────────
@@ -76,9 +80,12 @@ def create_payment_transaction(
     commission = order.platform_fee_kes
     total      = order.total_kes
 
-    # Supplier gets fish value minus commission
-    supplier_amount     = order.net_to_fisher_kes
-    marinecatch_amount  = commission
+    # Who is owed depends on who owned the fish
+    lot = db.query(InventoryLot).filter(InventoryLot.id == order.lot_id).first()
+    supplier_amount, marinecatch_amount = split_sale(
+        lot.ownership_type if lot else None,
+        total, order.net_to_fisher_kes, commission,
+    )
 
     # Credit terms
     credit_status = CreditStatus.NOT_APPLICABLE
@@ -117,7 +124,8 @@ def create_payment_transaction(
         credit_status         = credit_status,
         supplier_amount       = supplier_amount,
         marinecatch_amount    = marinecatch_amount,
-        payout_status         = PayoutStatus.PENDING,
+        payout_status         = (PayoutStatus.PENDING if supplier_amount
+                                 else PayoutStatus.NOT_APPLICABLE),
         country               = "KE",
         notes                 = notes,
     )
@@ -215,14 +223,20 @@ def handle_mpesa_callback(
         receipt = meta.get("MpesaReceiptNumber")
 
         for txn in txns:
+            # Repeated callback: this payment is already recorded
+            if txn.payment_status == PaymentStatus.PAID:
+                continue
+
             txn.mpesa_receipt_number = receipt
             txn.payment_status       = PaymentStatus.PAID
             txn.paid_at              = datetime.now(timezone.utc)
-            txn.payout_status        = PayoutStatus.PENDING
 
             order = db.query(Order).filter(Order.id == txn.order_id).first()
             if order:
-                order.status         = OrderStatus.CONFIRMED
+                if may_queue_payout(txn.supplier_amount, txn.payout_status, order.status):
+                    txn.payout_status = PayoutStatus.PENDING
+                if may_confirm_order(order.status):
+                    order.status  = OrderStatus.CONFIRMED
                 order.reserved_until = None
 
         db.commit()
@@ -235,6 +249,9 @@ def handle_mpesa_callback(
     else:
         # Payment failed or cancelled
         for txn in txns:
+            # A late failure must not undo a confirmed payment
+            if txn.payment_status == PaymentStatus.PAID:
+                continue
             if result_code in [1037, 1032]:
                 txn.payment_status = PaymentStatus.EXPIRED
             else:
@@ -401,14 +418,15 @@ def confirm_payment_manually(
     )
     txn.confirmed_by      = confirmed_by
     txn.paid_at           = datetime.now(timezone.utc)
-    txn.payout_status     = PayoutStatus.PENDING
+    if may_queue_payout(txn.supplier_amount, txn.payout_status, order.status):
+        txn.payout_status = PayoutStatus.PENDING
     txn.payment_method    = pm
     txn.payment_channel   = pc
     if payment_reference:
         txn.bank_reference = payment_reference
     txn.notes = notes
 
-    if payment_method != "credit_terms":
+    if payment_method != "credit_terms" and may_confirm_order(order.status):
         order.status = OrderStatus.CONFIRMED
     order.reserved_until = None
 
@@ -566,7 +584,8 @@ def confirm_fisher_payout_manually(
             status_code=404,
             detail="No payment transaction found for this order — buyer payment must be recorded first"
         )
-
+    if not txn.supplier_amount:
+        raise HTTPException(status_code=400, detail="No supplier payout is due on this sale")
     if txn.payout_status == PayoutStatus.PAID:
         raise HTTPException(status_code=400, detail="This payout is already marked as paid")
 
