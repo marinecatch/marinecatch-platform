@@ -463,9 +463,9 @@ def create_lot(
         # Gate: fisher/consignment stock goes through inspection first.
     # MarineCatch-owned stock is already physically inspected as part
     # of purchase, so it can list immediately.
-        initial_visibility = "public"
+    initial_visibility = "public"
     if ownership_type in ("marketplace", "consignment"):
-        initial_visibility = "private"
+       initial_visibility = "private"
     lot = create_inventory_lot(
         db=                   db,
         source_user_id=       source_user_id,
@@ -714,8 +714,30 @@ def update_lot(
     if payload.min_price_per_kg is not None:
         lot.min_price_per_kg = payload.min_price_per_kg
     if payload.lot_status is not None:
+        if payload.lot_status not in [st.value for st in LotStatus]:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid lot_status. Use one of: {', '.join(st.value for st in LotStatus)}"
+            )
         lot.lot_status = payload.lot_status
     if payload.visibility is not None:
+        if payload.visibility not in ("public", "partner_only", "private", "api_shared"):
+            raise HTTPException(status_code=400, detail="Invalid visibility value")
+        # Making a lot visible to anyone but its owner needs a passing
+        # inspection — same rule as the relist action. MarineCatch-owned
+        # and contract-reserved stock is exempt (inspected on purchase).
+        if payload.visibility != "private" and payload.visibility != lot.visibility:
+            own = getattr(lot.ownership_type, "value", lot.ownership_type)
+            if own not in ("marinecatch_owned", "contract_reserved"):
+                passed = db.query(QualityInspection).filter(
+                    QualityInspection.lot_id == lot.id,
+                    QualityInspection.status.in_(["passed", "conditional"]),
+                ).first()
+                if not passed:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="This lot has no passing quality inspection on record — it cannot be made visible until it is inspected."
+                    )
         lot.visibility = payload.visibility
     if payload.notes is not None:
         lot.notes = payload.notes

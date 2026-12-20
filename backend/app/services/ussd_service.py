@@ -204,7 +204,7 @@ def handle_log_catch(db: Session, phone: str, parts: list) -> str:
             f"2. Cancel / Ghairi"
         )
 
-    # Step 6 — Save to database
+        # Step 6 — Save as a catch draft (same pipeline as WhatsApp)
     if level == 6:
         confirmation = parts[5]
 
@@ -219,62 +219,45 @@ def handle_log_catch(db: Session, phone: str, parts: list) -> str:
         price_kg     = int(parts[3])
         landing_site = LANDING_SITES.get(parts[4], "other")
 
-        # Find fisher by phone
+        # Only registered, active fishers can log a catch. A catch is
+        # never attributed to an admin account as a fallback.
         fisher = db.query(User).filter(
-            User.phone.contains(phone[-9:])
+            User.phone.contains(phone[-9:]),
+            User.role == "fisher",
         ).first()
-
-        # Use admin user as fallback if fisher not registered
-        if not fisher:
-            fisher = db.query(User).filter(
-                User.role == "admin"
-            ).first()
-
-        fisher_id   = fisher.id if fisher else 1
-        fisher_name = fisher.name if fisher else "USSD Fisher"
-
-        # Generate lot number
-        today    = datetime.now(timezone.utc).strftime("%Y%m%d")
-        count    = db.query(InventoryLot).filter(
-            InventoryLot.lot_number.like(f"MC-USSD-{today}-%")
-        ).count()
-        lot_number = f"MC-USSD-{today}-{str(count + 1).zfill(4)}"
-
-        # Create pending inventory lot
-        try:
-            lot = InventoryLot(
-                lot_number         = lot_number,
-                traceability_code  = f"MC-TRACE-USSD-{lot_number}",
-                species            = species,
-                weight_kg          = float(weight_kg),
-                available_kg       = float(weight_kg),
-                reserved_kg        = 0.0,
-                landing_site       = landing_site,
-                catch_date         = datetime.now(timezone.utc).date(),
-                source_user_id     = fisher_id,
-                source_name        = fisher_name,
-                ownership_type     = OwnershipType.MARKETPLACE,
-                lot_status         = "pending_inspection",
-                visibility         = "private",
-                selling_price_per_kg = float(price_kg),
-                notes              = f"Logged via USSD by {phone}.",
+        if not fisher or getattr(fisher, "account_status", "active") != "active":
+            return (
+                "END This number is not registered as a fisher.\n"
+                "Register: marinecatchafrica.com\n"
+                "or WhatsApp 0707 939 810"
             )
 
-            db.add(lot)
-            db.commit()
+        try:
+            from app.services.catch_draft_service import (
+                create_catch_draft, set_asking_price
+            )
+            draft = create_catch_draft(
+                db=db,
+                fisher_id=fisher.id,
+                species=species,
+                weight_kg=float(weight_kg),
+                landing_site=landing_site,
+                channel="ussd",
+            )
+            draft = set_asking_price(db, draft.id, float(price_kg))
 
             return (
-                f"END Catch logged! Samaki imesajiliwa!\n\n"
-                f"Lot: {lot_number}\n"
-                f"Species: {species.title()}\n"
-                f"Weight: {weight_kg}kg\n"
-                f"Price: KES {price_kg}/kg\n"
+                f"END Catch received! Samaki imepokelewa!\n\n"
+                f"Ref: {draft.reference_number}\n"
+                f"{species.replace('_', ' ').title()} {weight_kg}kg @ KES {price_kg}/kg\n"
                 f"Site: {landing_site.title()}\n\n"
-                f"Asante! Thank you!"
+                f"We will inspect it. Tutakagua.\n"
+                f"Asante!"
             )
 
         except Exception as e:
             db.rollback()
+            print(f"USSD catch draft failed: {e}")
             return "END Error saving catch. Please try again.\nDial *384*71253#"
 
 # ── FLOW 2: CHECK PRICES ──────────────────────────────────────────
