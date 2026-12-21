@@ -12,7 +12,7 @@
 # 5. Credit score updates for buyers
 
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import func, case, and_, or_
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 import secrets
@@ -20,7 +20,7 @@ import secrets
 from app.models.trade_receivable import TradeReceivable, ReceivableStatus
 from app.models.supplier_payment import SupplierPayment, SupplierPaymentStatus
 from app.models.user import User
-
+from app.models.obligation import Obligation, Allocation
 
 # ── INVOICE NUMBER GENERATOR ──────────────────────────────────────
 
@@ -326,67 +326,95 @@ def get_pending_supplier_payments(db: Session) -> list:
 
 # ── WORKING CAPITAL POSITION ──────────────────────────────────────
 
+def _ledger_totals(db: Session) -> dict:
+    """Per kind: total, collected/paid and overdue, from the unified ledger."""
+    now = datetime.now(timezone.utc)
+    done = db.query(
+        Allocation.obligation_id.label("oid"),
+        func.sum(Allocation.amount).label("paid"),
+    ).group_by(Allocation.obligation_id).subquery()
+    paid = func.coalesce(done.c.paid, 0)
+
+    out = {}
+    for kind, total, collected, overdue in db.query(
+        Obligation.kind,
+        func.sum(Obligation.amount),
+        func.sum(paid),
+        func.sum(case(
+            (and_(Obligation.due_date < now,
+                  Obligation.status.in_(["open", "partially_paid"])),
+             Obligation.amount - paid),
+            else_=0)),
+    ).outerjoin(done, done.c.oid == Obligation.id).filter(
+        Obligation.status != "cancelled"
+    ).group_by(Obligation.kind).all():
+        out[kind] = {
+            "total":     float(total or 0),
+            "paid":      float(collected or 0),
+            "overdue":   float(overdue or 0),
+        }
+    return out
+
+
 def get_working_capital_position(db: Session) -> dict:
     """
-    Calculate MarineCatch's current working capital position.
-    Shows: what buyers owe us vs what we owe suppliers.
-    The gap is our working capital requirement.
+    MarineCatch's working capital position: what buyers owe us versus
+    what we owe suppliers. The gap is our working capital requirement.
+
+    Reads the unified ledger (obligations + allocations). Records entered
+    by hand in the older receivable and supplier-payment tables still
+    count, unless their order is already in the ledger.
     """
-    # Total receivables (what buyers owe us)
-    receivables = db.query(
-        func.sum(TradeReceivable.outstanding_kes)
-    ).filter(
-        TradeReceivable.status.in_([
-            ReceivableStatus.INVOICED,
-            ReceivableStatus.PARTIALLY_PAID,
-            ReceivableStatus.OVERDUE,
-        ])
-    ).scalar() or 0.0
+    ledger = _ledger_totals(db)
+    rec = ledger.get("receivable", {"total": 0.0, "paid": 0.0, "overdue": 0.0})
+    pay = ledger.get("payable",    {"total": 0.0, "paid": 0.0, "overdue": 0.0})
 
-    # Overdue receivables
-    overdue_receivables = db.query(
-        func.sum(TradeReceivable.outstanding_kes)
-    ).filter(
+    in_ledger = db.query(Obligation.order_id).filter(
+        Obligation.order_id.isnot(None),
+        Obligation.status != "cancelled",
+    )
+
+    # Older hand-entered receivables not yet represented in the ledger
+    old_rec = db.query(TradeReceivable).filter(
+        TradeReceivable.status != ReceivableStatus.WRITTEN_OFF,
+        or_(TradeReceivable.order_id.is_(None),
+            TradeReceivable.order_id.notin_(in_ledger)),
+    )
+    old_rec_total = old_rec.with_entities(
+        func.sum(TradeReceivable.total_amount_kes)).scalar() or 0.0
+    old_rec_paid = old_rec.with_entities(
+        func.sum(TradeReceivable.paid_amount_kes)).scalar() or 0.0
+    old_rec_overdue = old_rec.filter(
         TradeReceivable.status == ReceivableStatus.OVERDUE
-    ).scalar() or 0.0
+    ).with_entities(func.sum(TradeReceivable.outstanding_kes)).scalar() or 0.0
 
-    # Total payables (what we owe suppliers)
-    payables = db.query(
-        func.sum(SupplierPayment.outstanding_kes)
-    ).filter(
-        SupplierPayment.status.in_([
-            SupplierPaymentStatus.PENDING,
-            SupplierPaymentStatus.SCHEDULED,
-            SupplierPaymentStatus.PARTIAL,
-            SupplierPaymentStatus.OVERDUE,
-        ])
-    ).scalar() or 0.0
+    # Older hand-entered supplier payments not yet represented in the ledger
+    old_pay = db.query(SupplierPayment).filter(
+        or_(SupplierPayment.order_id.is_(None),
+            SupplierPayment.order_id.notin_(in_ledger)),
+    )
+    old_pay_total = old_pay.with_entities(
+        func.sum(SupplierPayment.purchase_amount_kes)).scalar() or 0.0
+    old_pay_paid = old_pay.with_entities(
+        func.sum(SupplierPayment.paid_amount_kes)).scalar() or 0.0
 
-    # Total invoiced (all time)
-    total_invoiced = db.query(
-        func.sum(TradeReceivable.total_amount_kes)
-    ).scalar() or 0.0
-
-    # Total collected (all time)
-    total_collected = db.query(
-        func.sum(TradeReceivable.paid_amount_kes)
-    ).scalar() or 0.0
-
-    # Total paid to suppliers (all time)
-    total_paid_suppliers = db.query(
-        func.sum(SupplierPayment.paid_amount_kes)
-    ).scalar() or 0.0
+    invoiced   = rec["total"] + old_rec_total
+    collected  = rec["paid"] + old_rec_paid
+    receivables = invoiced - collected
+    overdue     = rec["overdue"] + old_rec_overdue
+    payables    = (pay["total"] + old_pay_total) - (pay["paid"] + old_pay_paid)
+    paid_suppliers = pay["paid"] + old_pay_paid
 
     return {
         "receivables": {
-            "outstanding_kes":  round(receivables, 0),
-            "overdue_kes":      round(overdue_receivables, 0),
-            "total_invoiced_kes": round(total_invoiced, 0),
-            "total_collected_kes": round(total_collected, 0),
+            "outstanding_kes":     round(receivables, 0),
+            "overdue_kes":         round(overdue, 0),
+            "total_invoiced_kes":  round(invoiced, 0),
+            "total_collected_kes": round(collected, 0),
         },
         "payables": {
             "outstanding_kes":      round(payables, 0),
-            "total_paid_suppliers": round(total_paid_suppliers, 0),
+            "total_paid_suppliers": round(paid_suppliers, 0),
         },
         "working_capital": {
             "gap_kes": round(payables - receivables, 0),
