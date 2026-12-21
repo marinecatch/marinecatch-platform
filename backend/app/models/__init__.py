@@ -9,6 +9,7 @@ from app.models.fish import FishListing
 from app.models.order import Order
 from app.models.payment import PaymentTransaction
 from app.models.obligation import Obligation, Allocation
+from app.models.number_counter import NumberCounter
 from app.models.logistics import DeliveryZone, FulfillmentHub, LogisticsProvider, Shipment
 from app.models.shipment_event import ShipmentEvent
 from app.models.esg import (

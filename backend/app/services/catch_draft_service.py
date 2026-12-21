@@ -15,11 +15,22 @@ from app.models.quality_inspection import QualityInspection
 
 
 def generate_draft_reference(db: Session) -> str:
+    from app.services.number_service import next_sequence
+
     today = datetime.now(timezone.utc).strftime("%Y%m%d")
-    count = db.query(CatchDraft).filter(
-        CatchDraft.reference_number.like(f"MC-DRAFT-{today}-%")
-    ).count()
-    return f"MC-DRAFT-{today}-{str(count + 1).zfill(4)}"
+
+    # Atomic counter; skip any reference already used today (drafts made
+    # before the counter existed were numbered by counting rows).
+    for _ in range(100):
+        seq = next_sequence(db, f"DRAFT-{today}")
+        candidate = f"MC-DRAFT-{today}-{seq:04d}"
+        taken = db.query(CatchDraft.id).filter(
+            CatchDraft.reference_number == candidate
+        ).first()
+        if not taken:
+            return candidate
+
+    raise RuntimeError("Could not allocate a unique draft reference")
 
 
 def create_catch_draft(
@@ -130,11 +141,8 @@ def accept_draft_and_create_lot(
     grade  = getattr(inspection.grade, "value", inspection.grade)
     weight = inspection.verified_weight_kg or draft.weight_kg
 
-    today      = datetime.now(timezone.utc).strftime("%Y%m%d")
-    lot_count  = db.query(InventoryLot).filter(
-        InventoryLot.lot_number.like(f"MC-LOT-{today}-%")
-    ).count()
-    lot_number = f"MC-LOT-{today}-{str(lot_count + 1).zfill(4)}"
+    from app.services.inventory_service import generate_lot_number
+    lot_number = generate_lot_number(db, draft.landing_site, "marketplace")
 
     lot = InventoryLot(
         lot_number           = lot_number,

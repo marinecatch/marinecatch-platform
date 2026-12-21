@@ -61,17 +61,22 @@ def get_expiry_days(species: str, condition: str) -> int:
 
 
 # ── LOT NUMBER GENERATOR ──────────────────────────────────────────
-def generate_lot_number(landing_site: str, ownership_type: str) -> str:
+def generate_lot_number(db: Session, landing_site: str, ownership_type: str) -> str:
     """
-    Generate human-readable lot number.
+    Generate a human-readable, collision-safe lot number.
     Format: MC-LOT-YYYYMMDD-XX###
-    XX = site code, ### = sequence
+    XX = site code, ### = running count for that site on that day
 
     Examples:
     MC-LOT-20260511-KB001 (Kibuyuni marketplace)
     MC-LOT-20260511-MC001 (MarineCatch owned)
-    MC-LOT-20260511-UK001 (Ukunda)
+    MC-LOT-20260511-UK002 (Ukunda, second lot of the day)
+
+    The sequence comes from an atomic database counter, so two lots
+    can never receive the same number.
     """
+    from app.services.number_service import next_sequence
+
     today = datetime.now(timezone.utc).strftime("%Y%m%d")
 
     site_codes = {
@@ -90,13 +95,20 @@ def generate_lot_number(landing_site: str, ownership_type: str) -> str:
     if ownership_type == "marinecatch_owned":
         site_code = "MC"
     else:
-        site_code = site_codes.get(landing_site.lower(), "XX")
+        site_code = site_codes.get((landing_site or "").lower(), "XX")
 
-    # Simple timestamp-based sequence — good enough for MVP
-    import time
-    sequence = str(int(time.time()))[-3:]
+    # Skip any number already taken (e.g. lots created today by the
+    # old timestamp-based generator) instead of failing on a duplicate.
+    for _ in range(100):
+        seq = next_sequence(db, f"LOT-{today}-{site_code}")
+        candidate = f"MC-LOT-{today}-{site_code}{seq:03d}"
+        taken = db.query(InventoryLot.id).filter(
+            InventoryLot.lot_number == candidate
+        ).first()
+        if not taken:
+            return candidate
 
-    return f"MC-LOT-{today}-{site_code}{sequence}"
+    raise RuntimeError("Could not allocate a unique lot number")
 
 
 # ── CREATE LOT ────────────────────────────────────────────────────
@@ -166,7 +178,7 @@ def create_inventory_lot(
         )
 
     now        = datetime.now(timezone.utc)
-    lot_number = generate_lot_number(landing_site, ownership_type)
+    lot_number = generate_lot_number(db, landing_site, ownership_type)
 
     # Auto-calculate expiry based on species + condition
     expiry_days     = get_expiry_days(species, condition)
