@@ -92,3 +92,32 @@ def plan_order_ledger(order_status, total_kes, net_to_seller_kes,
         plan["supplier_share"] = (share, _allocate(share, sent))
 
     return plan
+
+
+
+# ── STOCK PURCHASES AND SETTLEMENT AMOUNTS ────────────────────────
+
+# Terms on a MarineCatch purchase of stock. "paid" = cash handed over at
+# purchase, so there is no debt to record.
+PURCHASE_TERMS = {
+    "paid": None, "immediate": 0,
+    "net_3": 3, "net_7": 7, "net_14": 14, "net_30": 30,
+}
+
+
+def purchase_due_days(terms):
+    """Days until the purchase is due; None if it was paid at purchase."""
+    if terms not in PURCHASE_TERMS:
+        raise ValueError(
+            "Invalid purchase_terms. Use one of: " + ", ".join(PURCHASE_TERMS))
+    return PURCHASE_TERMS[terms]
+
+
+def check_settlement_amount(amount, outstanding):
+    """A payment must be positive and never more than is still owed."""
+    value = money(amount)
+    if value <= 0:
+        raise ValueError("Amount must be greater than 0")
+    if value > money(outstanding):
+        raise ValueError("Amount is more than is outstanding")
+    return value

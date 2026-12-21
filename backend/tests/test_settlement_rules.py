@@ -1,6 +1,9 @@
 import unittest
 
-from app.services.settlement_rules import split_sale, may_queue_payout, may_confirm_order
+from app.services.settlement_rules import (
+    split_sale, may_queue_payout, may_confirm_order,
+    purchase_due_days, check_settlement_amount,
+)
 
 
 class SettlementRules(unittest.TestCase):
@@ -26,6 +29,20 @@ class SettlementRules(unittest.TestCase):
         for status in ("dispatched", "delivered", "completed", "cancelled"):
             self.assertFalse(may_confirm_order(status))
 
+class PurchaseRules(unittest.TestCase):
+    def test_terms(self):
+        self.assertIsNone(purchase_due_days("paid"))
+        self.assertEqual(purchase_due_days("immediate"), 0)
+        self.assertEqual(purchase_due_days("net_14"), 14)
+        with self.assertRaises(ValueError):
+            purchase_due_days("net_99")
+
+    def test_payment_amount_limits(self):
+        self.assertEqual(str(check_settlement_amount(500, 1000)), "500.00")
+        self.assertEqual(str(check_settlement_amount(1000, 1000)), "1000.00")
+        for bad in (0, -5, 1000.01):
+            with self.assertRaises(ValueError):
+                check_settlement_amount(bad, 1000)
 
 if __name__ == "__main__":
     unittest.main()

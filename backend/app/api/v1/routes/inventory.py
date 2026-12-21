@@ -32,6 +32,8 @@ from app.api.v1.routes.users import get_current_user
 from app.services.fee_service import calculate_full_fee_breakdown
 from app.models.inventory_lot import InventoryLot, LotStatus
 from app.models.user import User
+from app.services.ledger_service import record_stock_purchase
+from app.services.settlement_rules import purchase_due_days
 from app.models.quality_inspection import QualityInspection
 
 router = APIRouter(prefix="/inventory", tags=["Inventory"])
@@ -427,6 +429,8 @@ def create_lot(
     notes:                Optional[str]   = None,
     cold_storage_id:      Optional[int]   = None,
     storage_location:     Optional[str]   = None,
+    supplier_user_id:     Optional[int]   = None,
+    purchase_terms:       str             = "paid",
     current_user = Depends(get_current_user),
     db: Session  = Depends(get_db)
 ):
@@ -448,6 +452,20 @@ def create_lot(
     if ownership_type not in VALID_OWNERSHIP:
         raise HTTPException(status_code=400, detail=f"Invalid ownership_type. Use one of: {', '.join(VALID_OWNERSHIP)}")
 
+    # Owned stock bought on credit: the unpaid purchase is a debt to the
+    # supplier. Checked first so a bad request never leaves a half-made lot.
+    try:
+        owes_supplier = (
+            ownership_type == "marinecatch_owned"
+            and purchase_due_days(purchase_terms) is not None
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if owes_supplier:
+        if current_user.role != "admin":
+            raise HTTPException(status_code=403, detail="Only admin can record a credit purchase")
+        if not supplier_user_id or not db.query(User).filter(User.id == supplier_user_id).first():
+            raise HTTPException(status_code=400, detail="supplier_user_id of an existing user is required for a credit purchase")
     # When an admin creates a lot on behalf of a specific fisher (marketplace
     # or consignment stock), attribute it to that fisher, not the admin.
     # Self-service fisher/supplier creation is unchanged — always their own id.
@@ -490,7 +508,9 @@ def create_lot(
         storage_location=     storage_location,
         notes=                notes,
     )
-
+    if owes_supplier:
+        record_stock_purchase(db, lot, supplier_user_id, purchase_terms)
+        
     return {
         "success":          True,
         "id":               lot.id,

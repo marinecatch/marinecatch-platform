@@ -25,6 +25,8 @@ from app.services.settlement_service import (
 from app.models.trade_receivable import TradeReceivable, ReceivableStatus
 from app.models.supplier_payment import SupplierPayment, SupplierPaymentStatus
 from app.models.user import User
+from app.models.obligation import Obligation
+from app.services.ledger_service import allocated_total, pay_obligation
 
 router = APIRouter(prefix="/settlement", tags=["Settlement"])
 
@@ -360,3 +362,89 @@ def pending_supplier_payments(
         })
 
     return {"total": len(result), "pending": result}
+
+
+
+# ── UNIFIED LEDGER ────────────────────────────────────────────────
+
+class ObligationPayment(BaseModel):
+    amount:         float
+    payment_method: str = "cash"   # cash, mpesa_manual, bank_transfer
+    reference:      Optional[str] = None
+    notes:          Optional[str] = None
+
+
+@router.get("/obligations")
+def list_obligations(
+    kind:        Optional[str] = Query(None),    # receivable | payable
+    status:      Optional[str] = Query(None),
+    current_user = Depends(get_current_user),
+    db: Session  = Depends(get_db)
+):
+    """Everything owed to or by MarineCatch, from the unified ledger."""
+    if current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Admin only")
+
+    query = db.query(Obligation)
+    if kind:
+        query = query.filter(Obligation.kind == kind)
+    if status:
+        query = query.filter(Obligation.status == status)
+
+    now = datetime.now()
+    result = []
+    for o in query.order_by(Obligation.due_date.asc().nullslast(), Obligation.id).all():
+        who = db.query(User).filter(User.id == o.counterparty_user_id).first()
+        paid = allocated_total(db, o.id)
+        outstanding = o.amount - paid
+        due = o.due_date.replace(tzinfo=None) if o.due_date else None
+        result.append({
+            "id":              o.id,
+            "reference":       o.reference,
+            "kind":            o.kind,
+            "basis":           o.basis,
+            "counterparty":    who.name if who else "—",
+            "order_id":        o.order_id,
+            "lot_id":          o.lot_id,
+            "amount_kes":      float(o.amount),
+            "paid_kes":        float(paid),
+            "outstanding_kes": float(outstanding),
+            "due_date":        o.due_date,
+            "overdue":         bool(due and due < now and outstanding > 0
+                                    and o.status in ("open", "partially_paid")),
+            "status":          o.status,
+        })
+
+    return {"total": len(result), "obligations": result}
+
+
+@router.post("/obligations/{obligation_id}/pay")
+def pay_stock_purchase(
+    obligation_id: int,
+    payload:       ObligationPayment,
+    current_user = Depends(get_current_user),
+    db: Session  = Depends(get_db)
+):
+    """Record a payment to a supplier for stock MarineCatch bought."""
+    if current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Admin only")
+
+    try:
+        ob, txn = pay_obligation(
+            db=db, obligation_id=obligation_id, amount=payload.amount,
+            method=payload.payment_method, reference=payload.reference,
+            confirmed_by=current_user.name, notes=payload.notes,
+        )
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    return {
+        "success":               True,
+        "reference":             ob.reference,
+        "transaction_reference": txn.transaction_reference,
+        "paid_kes":              float(allocated_total(db, ob.id)),
+        "outstanding_kes":       float(ob.amount - allocated_total(db, ob.id)),
+        "status":                ob.status,
+    }
