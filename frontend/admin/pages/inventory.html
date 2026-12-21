@@ -167,6 +167,26 @@
                     <label class="form-label">Purchase Price per kg (KES) *</label>
                     <input type="number" id="cl-purchase-price" class="form-control" placeholder="e.g. 650" min="0.01" step="0.01">
                 </div>
+                <!-- Shown for MarineCatch Owned — did we pay the supplier yet? -->
+                <div id="cl-terms-group" style="display:none;">
+                    <div class="form-group">
+                        <label class="form-label">Purchase Terms *</label>
+                        <select id="cl-purchase-terms" class="form-control" onchange="onOwnershipChange()">
+                            <option value="paid">Paid in full at purchase</option>
+                            <option value="immediate">Owed to supplier: pay now</option>
+                            <option value="net_3">Owed to supplier: NET 3</option>
+                            <option value="net_7">Owed to supplier: NET 7</option>
+                            <option value="net_14">Owed to supplier: NET 14</option>
+                            <option value="net_30">Owed to supplier: NET 30</option>
+                        </select>
+                    </div>
+                    <div class="form-group" id="cl-supplier-group" style="display:none;">
+                        <label class="form-label">Supplier we owe *</label>
+                        <select id="cl-supplier" class="form-control">
+                            <option value="">Loading...</option>
+                        </select>
+                    </div>
+                </div>
                 <div id="cl-inspection-hint" style="display:none; background:#ebf8ff; border-radius:6px; padding:10px 12px; font-size:12px; color:#2c5282; margin-bottom:16px;">
                     ℹ️ After creating this lot, use <strong>Record Processing</strong> on the inventory table to log gutting/cleaning state, and the Compliance page to log a formal quality inspection if needed.
                 </div>
@@ -300,17 +320,26 @@ function onOwnershipChange() {
         val === 'marinecatch_owned' ? 'block' : 'none';
     document.getElementById('cl-inspection-hint').style.display =
         val === 'marinecatch_owned' ? 'block' : 'none';
+    const owned = val === 'marinecatch_owned';
+    document.getElementById('cl-terms-group').style.display = owned ? 'block' : 'none';
+    document.getElementById('cl-supplier-group').style.display =
+        owned && document.getElementById('cl-purchase-terms').value !== 'paid' ? 'block' : 'none';
 }
 
 async function loadFishersIntoDropdown() {
     const select = document.getElementById('cl-fisher');
+    const supplierSelect = document.getElementById('cl-supplier');
     try {
         const users = await apiGet('/api/v1/users/');
-        const fishers = (Array.isArray(users) ? users : []).filter(u => u.role === 'fisher' && !u.is_lead);
+        const all = (Array.isArray(users) ? users : []).filter(u => !u.is_lead);
+        const label = f => `<option value="${f.id}">${f.name} (${f.phone || f.email || 'no contact'})</option>`;
         select.innerHTML = '<option value="">Select fisher</option>' +
-            fishers.map(f => `<option value="${f.id}">${f.name} (${f.phone || f.email || 'no contact'})</option>`).join('');
+            all.filter(u => u.role === 'fisher').map(label).join('');
+        supplierSelect.innerHTML = '<option value="">Select supplier</option>' +
+            all.filter(u => u.role === 'fisher' || u.role === 'supplier').map(label).join('');
     } catch(e) {
         select.innerHTML = '<option value="">Failed to load fishers</option>';
+        supplierSelect.innerHTML = '<option value="">Failed to load suppliers</option>';
     }
 }
 
@@ -320,6 +349,7 @@ function openCreateLot() {
     document.getElementById('cl-catch-date').value = new Date().toISOString().split('T')[0];
     document.getElementById('cl-species').value = '';
     document.getElementById('cl-landing-site').value = '';
+    document.getElementById('cl-purchase-terms').value = 'paid';
     onOwnershipChange();
     loadFishersIntoDropdown();
 }
@@ -360,11 +390,20 @@ async function submitCreateLot() {
     errEl.style.display = 'block';
     return;
     }
+    const terms      = document.getElementById('cl-purchase-terms').value;
+    const supplierId = document.getElementById('cl-supplier').value;
+    const onCredit   = ownership === 'marinecatch_owned' && terms !== 'paid';
+    if (onCredit && !supplierId) {
+        errEl.textContent = 'Please select the supplier you owe for this purchase.';
+        errEl.style.display = 'block';
+        return;
+    }
     let url = `/api/v1/inventory/?species=${encodeURIComponent(species)}&weight_kg=${weight}&selling_price_per_kg=${selling}&landing_site=${encodeURIComponent(landing)}&condition=${condition}&ownership_type=${ownership}`;
     if (catchDate) url += `&catch_date=${catchDate}`;
     if (notes)     url += `&notes=${encodeURIComponent(notes)}`;
     if (purchase)  url += `&purchase_price_per_kg=${purchase}`;
     if (fisherId)  url += `&fisher_user_id=${fisherId}`;
+    if (onCredit)  url += `&purchase_terms=${terms}&supplier_user_id=${supplierId}`;
 
     try {
         const res = await fetch(url, {

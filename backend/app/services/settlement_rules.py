@@ -121,3 +121,17 @@ def check_settlement_amount(amount, outstanding):
     if value > money(outstanding):
         raise ValueError("Amount is more than is outstanding")
     return value
+
+# ── LEGACY RECORDS AND DISPLAY ────────────────────────────────────
+
+def legacy_outstanding(total, paid):
+    """What is still unpaid on an old hand-entered record; None if nothing."""
+    left = money(total) - money(paid)
+    return left if left > 0 else None
+
+
+def terms_label(days):
+    """Payment terms as shown on screens: immediate, net_7, ..."""
+    if days is None:
+        return None
+    return "immediate" if days <= 0 else f"net_{days}"

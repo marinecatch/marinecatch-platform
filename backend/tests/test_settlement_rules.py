@@ -3,6 +3,7 @@ import unittest
 from app.services.settlement_rules import (
     split_sale, may_queue_payout, may_confirm_order,
     purchase_due_days, check_settlement_amount,
+    legacy_outstanding, terms_label,
 )
 
 
@@ -43,6 +44,18 @@ class PurchaseRules(unittest.TestCase):
         for bad in (0, -5, 1000.01):
             with self.assertRaises(ValueError):
                 check_settlement_amount(bad, 1000)
+
+class LegacyAndLabels(unittest.TestCase):
+    def test_legacy_outstanding(self):
+        self.assertEqual(str(legacy_outstanding(1000, 400)), "600.00")
+        self.assertIsNone(legacy_outstanding(1000, 1000))
+        self.assertIsNone(legacy_outstanding(1000, 1200))
+
+    def test_terms_label(self):
+        self.assertIsNone(terms_label(None))
+        self.assertEqual(terms_label(0), "immediate")
+        self.assertEqual(terms_label(14), "net_14")
+
 
 if __name__ == "__main__":
     unittest.main()
