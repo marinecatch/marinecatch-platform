@@ -14,6 +14,7 @@ from app.models.obligation import Obligation, Allocation
 from app.models.order import Order
 from app.models.inventory_lot import InventoryLot
 from app.models.payment import PaymentTransaction, PaymentDirection
+from app.services.score_service import refresh_scores_safely
 from app.services.settlement_rules import (
     plan_order_ledger, obligation_status, money,
     purchase_due_days, check_settlement_amount,
@@ -110,6 +111,15 @@ def sync_ledger_safely(db: Session, order_id: int) -> None:
     except Exception:
         db.rollback()
         logger.exception("Ledger sync failed for order %s", order_id)
+        return
+
+    try:
+        order = db.query(Order).filter(Order.id == order_id).first()
+        if order:
+            refresh_scores_safely(db, [order.buyer_id, order.fisherman_id])
+    except Exception:
+        db.rollback()
+        logger.exception("Score refresh failed for order %s", order_id)
 
        
 
@@ -202,4 +212,5 @@ def pay_obligation(db: Session, obligation_id: int, amount, method: str,
     ob.status = obligation_status(ob.amount, allocated_total(db, ob.id))
     db.commit()
     db.refresh(ob)
-    return ob, txn 
+    refresh_scores_safely(db, [ob.counterparty_user_id])
+    return ob, txn

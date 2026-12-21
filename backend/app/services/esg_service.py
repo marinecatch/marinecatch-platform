@@ -376,7 +376,6 @@ def update_fisher_impact_metrics(
 
     profile.lifetime_catch_kg     = round(total_catch_kg, 2)
     profile.lifetime_earnings_kes = round(total_earnings, 2)
-    profile.total_transactions    = len(orders)
     profile.primary_species       = primary_species
     profile.last_transaction_at   = last_order.created_at if last_order else None
     profile.last_updated_at       = datetime.now(timezone.utc)

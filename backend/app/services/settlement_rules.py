@@ -135,3 +135,62 @@ def terms_label(days):
     if days is None:
         return None
     return "immediate" if days <= 0 else f"net_{days}"
+
+# ── CREDIT AND TRUST SCORING ──────────────────────────────────────
+
+KRA_PROMPT_THRESHOLD = 500000.0   # KES sold before we ask for a KRA PIN
+OPEN_STATUSES = ("open", "partially_paid")
+
+
+def _day(value):
+    return value.date() if hasattr(value, "date") else value
+
+
+def paid_on_time(paid_at, due):
+    """Paid on or before the due day. Missing dates count as on time."""
+    if paid_at is None or due is None:
+        return True
+    return _day(paid_at) <= _day(due)
+
+
+def is_overdue(due, today, status):
+    """Still unpaid and the due day has passed."""
+    return status in OPEN_STATUSES and due is not None and _day(due) < today
+
+
+def credit_assessment(entries):
+    """
+    Rate a buyer from their receivables. Each entry is a dict with
+    settled, on_time, overdue (all bool) and outstanding (Decimal).
+    Only debts already due (paid, or overdue) count toward the rate,
+    so a fresh invoice that is not due yet does not hurt the buyer.
+    """
+    due_items = [e for e in entries if e["settled"] or e["overdue"]]
+    on_time = sum(1 for e in due_items if e["settled"] and e["on_time"])
+    overdue = sum(1 for e in entries if e["overdue"])
+    rate = on_time / len(due_items) if due_items else 0.0
+
+    if len(due_items) < 2:
+        score = "unrated"
+    elif overdue > 2 or rate < 0.5:
+        score = "high_risk"
+    elif overdue > 0 or rate < 0.8:
+        score = "medium_risk"
+    else:
+        score = "low_risk"
+
+    outstanding = sum((e["outstanding"] for e in entries if not e["settled"]),
+                      Decimal("0"))
+    return {
+        "score":        score,
+        "on_time_rate": round(rate * 100, 1),
+        "orders":       len(entries),
+        "outstanding":  float(round(outstanding, 0)),
+    }
+
+
+def kra_prompt_due(before_kes, after_kes, kra_verified,
+                   threshold=KRA_PROMPT_THRESHOLD):
+    """True once, when total sales cross the threshold without a KRA PIN."""
+    return (not kra_verified
+            and (before_kes or 0) < threshold <= (after_kes or 0))

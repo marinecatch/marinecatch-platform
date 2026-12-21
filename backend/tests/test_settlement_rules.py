@@ -1,9 +1,12 @@
 import unittest
+from datetime import date, datetime
+from decimal import Decimal
 
 from app.services.settlement_rules import (
     split_sale, may_queue_payout, may_confirm_order,
     purchase_due_days, check_settlement_amount,
     legacy_outstanding, terms_label,
+    paid_on_time, is_overdue, credit_assessment, kra_prompt_due,
 )
 
 
@@ -56,6 +59,48 @@ class LegacyAndLabels(unittest.TestCase):
         self.assertEqual(terms_label(0), "immediate")
         self.assertEqual(terms_label(14), "net_14")
 
+def entry(settled=True, on_time=True, overdue=False, outstanding=0):
+    return {"settled": settled, "on_time": on_time, "overdue": overdue,
+            "outstanding": Decimal(outstanding)}
+
+
+class Scoring(unittest.TestCase):
+    def test_paid_on_time_compares_days(self):
+        due = datetime(2026, 12, 10, 9, 0)
+        self.assertTrue(paid_on_time(datetime(2026, 12, 10, 18, 0), due))
+        self.assertFalse(paid_on_time(datetime(2026, 12, 11, 8, 0), due))
+        self.assertTrue(paid_on_time(None, due))
+
+    def test_overdue_needs_open_status_and_past_day(self):
+        today = date(2026, 12, 20)
+        self.assertTrue(is_overdue(datetime(2026, 12, 19), today, "open"))
+        self.assertFalse(is_overdue(datetime(2026, 12, 19), today, "paid"))
+        self.assertFalse(is_overdue(datetime(2026, 12, 20), today, "open"))
+        self.assertFalse(is_overdue(None, today, "open"))
+
+    def test_few_due_invoices_is_unrated(self):
+        self.assertEqual(credit_assessment([entry()])["score"], "unrated")
+        self.assertEqual(credit_assessment(
+            [entry(), entry(settled=False, outstanding=500)])["score"], "unrated")
+
+    def test_good_buyer_is_low_risk(self):
+        result = credit_assessment([entry(), entry(), entry(settled=False, outstanding=900)])
+        self.assertEqual(result["score"], "low_risk")
+        self.assertEqual(result["on_time_rate"], 100.0)
+        self.assertEqual(result["orders"], 3)
+        self.assertEqual(result["outstanding"], 900.0)
+
+    def test_late_or_overdue_lowers_the_score(self):
+        late = [entry(), entry(on_time=False), entry()]
+        self.assertEqual(credit_assessment(late)["score"], "medium_risk")
+        bad = [entry()] + [entry(settled=False, overdue=True, outstanding=100)] * 3
+        self.assertEqual(credit_assessment(bad)["score"], "high_risk")
+
+    def test_kra_prompt_fires_once_on_crossing(self):
+        self.assertTrue(kra_prompt_due(400000, 520000, False))
+        self.assertFalse(kra_prompt_due(520000, 600000, False))
+        self.assertFalse(kra_prompt_due(400000, 520000, True))
+        self.assertFalse(kra_prompt_due(100000, 200000, False))
 
 if __name__ == "__main__":
     unittest.main()
