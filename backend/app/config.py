@@ -49,6 +49,15 @@ class Settings(BaseSettings):
     AT_USERNAME:       str = "sandbox"
     AT_USSD_SHORTCODE: str = "*384*71253#"
 
+    # Media storage (catch photos, catalogue images) — S3 + CloudFront.
+    # Backend-controlled upload: the same validate/resize path serves
+    # HTML, React and WhatsApp. Originals are private; only medium/thumb
+    # derivatives are served publicly, through CloudFront.
+    AWS_REGION:           str = "af-south-1"
+    MEDIA_BUCKET:         str = ""
+    MEDIA_CDN_BASE_URL:   str = ""   # e.g. https://media.marinecatchafrica.com
+    MAX_UPLOAD_MB:        int = 10
+
     class Config:
         env_file = str(ENV_FILE)
         env_file_encoding = "utf-8"

@@ -35,6 +35,8 @@ from app.models.user import User
 from app.services.ledger_service import record_stock_purchase
 from app.services.settlement_rules import purchase_due_days
 from app.models.quality_inspection import QualityInspection
+from app.services import image_service
+from app.models.catch_image import CatchImage, ImageStatus
 
 router = APIRouter(prefix="/inventory", tags=["Inventory"])
 
@@ -100,6 +102,7 @@ def browse_inventory(
                 "fulfillment_mode":     lot.fulfillment_mode,
                 "estimated_expiry":     lot.estimated_expiry,
                 "notes":                lot.notes,
+                **image_service.lot_image_payload(db, lot),
             }
             for lot in lots
         ]
@@ -149,6 +152,7 @@ def admin_list_all_lots(
                 "visibility":           lot.visibility,
                 "product_form":         lot.product_form,
                 "notes":                lot.notes,
+                "image_count":          image_service.lot_image_payload(db, lot)["image_count"],
             }
             for lot in lots
         ]
@@ -229,6 +233,14 @@ def get_trace_by_code(traceability_code: str, db: Session = Depends(get_db)):
             "temperature_at_landing": catch_event.temperature_at_landing_celsius,
             "ice_used":             catch_event.ice_used,
         } if catch_event else None,
+        **image_service.lot_image_payload(db, lot),
+        "images": [
+            image_service.image_payload(img)
+            for img in db.query(CatchImage)
+                .filter(CatchImage.lot_id == lot.id, CatchImage.status == ImageStatus.ACTIVE.value)
+                .order_by(CatchImage.is_primary.desc(), CatchImage.sort_order.asc())
+                .all()
+        ],
     }
 
 class ProcessingUpdate(BaseModel):
@@ -405,6 +417,14 @@ def get_lot(lot_id: int, db: Session = Depends(get_db)):
         "iuu_risk_flag":               lot.iuu_risk_flag,
         "notes":                       lot.notes,
         "created_at":                  lot.created_at,
+        **image_service.lot_image_payload(db, lot),
+        "images": [
+            image_service.image_payload(img)
+            for img in db.query(CatchImage)
+                .filter(CatchImage.lot_id == lot.id, CatchImage.status == ImageStatus.ACTIVE.value)
+                .order_by(CatchImage.is_primary.desc(), CatchImage.sort_order.asc())
+                .all()
+        ],
     }
 
 # ── PROTECTED — fisher creates lot ───────────────────────────────
@@ -561,6 +581,7 @@ def get_my_lots(
                 "lot_status":       l.lot_status,
                 "catch_date":       l.catch_date,
                 "estimated_expiry": l.estimated_expiry,
+                "image_count":      image_service.lot_image_payload(db, l)["image_count"],
             }
             for l in lots
         ]

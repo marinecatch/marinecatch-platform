@@ -28,7 +28,8 @@ from app.api.v1.routes import (
     logistics_orchestration,
     newsletter,
     whatsapp_messages,
-    intelligence
+    intelligence,
+    images,
 )
 
 @asynccontextmanager
@@ -117,6 +118,7 @@ app.include_router(logistics_orchestration.router, prefix="/api/v1")
 app.include_router(newsletter.router, prefix="/api/v1")
 app.include_router(whatsapp_messages.router, prefix="/api/v1")
 app.include_router(intelligence.router, prefix="/api/v1")
+app.include_router(images.router, prefix="/api/v1")
 @app.get("/", tags=["System"])
 def root():
     landing_path = os.path.join(

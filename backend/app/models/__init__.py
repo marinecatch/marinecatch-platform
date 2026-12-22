@@ -45,3 +45,4 @@ from app.models.intelligence.shehia_fisheries_committee import ShehiaFisheriesCo
 from app.models.intelligence.management_area import ManagementArea
 from app.models.intelligence.temporary_closure import TemporaryClosure  # replaces earlier import if present
 from app.models.intelligence.fisheries_observation import FisheriesObservation
+from app.models.catch_image import CatchImage, SpeciesCatalogImage

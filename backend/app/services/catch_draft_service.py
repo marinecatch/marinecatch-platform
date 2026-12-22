@@ -176,6 +176,13 @@ def accept_draft_and_create_lot(
     draft.accepted_at              = datetime.now(timezone.utc)
     draft.created_inventory_lot_id = lot.id
 
+    # Photo continuity: the draft's photos follow the catch into the
+    # marketplace without being copied. draft_id stays for provenance.
+    from app.models.catch_image import CatchImage
+    db.query(CatchImage).filter(CatchImage.draft_id == draft.id).update(
+        {CatchImage.lot_id: lot.id}
+    )
+
     db.commit()
     db.refresh(lot)
     return lot
