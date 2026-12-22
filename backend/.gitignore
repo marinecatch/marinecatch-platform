@@ -33,8 +33,9 @@ desktop.ini
 # Logs
 *.log
 
-# Test files
+# Ad-hoc scratch/debug scripts (not the real suite in tests/)
 check_*.py
 test_*.py
 fix_*.py
 day*_check.py
+!tests/*.py
