@@ -41,17 +41,16 @@ from app.models.inventory_lot import InventoryLot
 
 # ── DOCUMENT REFERENCE GENERATOR ─────────────────────────────────
 
-def generate_document_reference(doc_type: str, db: Session) -> str:
+def generate_document_reference(doc_type: str, record_id: int, when=None) -> str:
     """
-    Generate unique document reference.
-    MC-INV-20260518-00001
-    MC-RCP-20260518-00001
-    MC-DLV-20260518-00001
+    Document reference derived from the record it documents, so it is
+    unique per record and identical every time the document is reopened.
+      MC-INV-20260518-00012   invoice for order 12 (date = order date)
+      MC-RCP-20260518-00047   receipt for payment transaction 47
+      MC-DLV-20260518-00012   delivery note for order 12
     """
-    today    = datetime.now(timezone.utc).strftime("%Y%m%d")
-    prefix   = f"MC-{doc_type.upper()}-{today}"
-    sequence = "00001"
-    return f"{prefix}-{sequence}"
+    when = when or datetime.now(timezone.utc)
+    return f"MC-{doc_type.upper()}-{when.strftime('%Y%m%d')}-{int(record_id):05d}"
 
 
 # ── INVOICE GENERATOR ─────────────────────────────────────────────
@@ -81,7 +80,7 @@ def generate_invoice(db: Session, order_id: int) -> dict:
     ).order_by(PaymentTransaction.created_at.desc()).first()
 
     now       = datetime.now(timezone.utc)
-    reference = generate_document_reference("INV", db)
+    reference = generate_document_reference("INV", order.id, order.created_at)
 
     # Payment due date
     payment_due = None
@@ -195,7 +194,7 @@ def generate_receipt(db: Session, order_id: int) -> dict:
         return {"error": "No confirmed payment found for this order"}
 
     buyer     = db.query(User).filter(User.id == order.buyer_id).first()
-    reference = generate_document_reference("RCP", db)
+    reference = generate_document_reference("RCP", txn.id, txn.created_at)
     now       = datetime.now(timezone.utc)
 
     return {
@@ -235,7 +234,7 @@ def generate_delivery_note(db: Session, order_id: int) -> dict:
         InventoryLot.id == order.lot_id
     ).first() if order.lot_id else None
 
-    reference = generate_document_reference("DLV", db)
+    reference = generate_document_reference("DLV", order.id, order.created_at)
     now       = datetime.now(timezone.utc)
 
     return {

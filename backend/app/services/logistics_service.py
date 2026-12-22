@@ -117,12 +117,16 @@ def suggest_hub_for_zone(db: Session, zone_code: str) -> List[FulfillmentHub]:
 # ── SHIPMENT CREATION ─────────────────────────────────────────────
 
 def generate_shipment_reference(db: Session) -> str:
-    today    = datetime.now(timezone.utc).strftime("%Y%m%d")
-    count    = db.query(Shipment).filter(
-        Shipment.shipment_reference.like(f"MC-SHP-{today}-%")
-    ).count()
-    sequence = str(count + 1).zfill(5)
-    return f"MC-SHP-{today}-{sequence}"
+    from app.services.number_service import allocate_number
+
+    today = datetime.now(timezone.utc).strftime("%Y%m%d")
+    return allocate_number(
+        key=f"SHP-{today}",
+        template=f"MC-SHP-{today}-{{seq:05d}}",
+        is_taken=lambda c: db.query(Shipment.id).filter(
+            Shipment.shipment_reference == c
+        ).first() is not None,
+    )
 
 
 def create_shipment(

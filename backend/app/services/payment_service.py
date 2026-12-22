@@ -43,13 +43,16 @@ def generate_transaction_reference(db: Session) -> str:
     Format: MC-PAY-YYYYMMDD-XXXXX
     Example: MC-PAY-20260517-00042
     """
+    from app.services.number_service import allocate_number
+
     today = datetime.now(timezone.utc).strftime("%Y%m%d")
-    # Count today's transactions for sequence number
-    count = db.query(PaymentTransaction).filter(
-        PaymentTransaction.transaction_reference.like(f"MC-PAY-{today}-%")
-    ).count()
-    sequence = str(count + 1).zfill(5)
-    return f"MC-PAY-{today}-{sequence}"
+    return allocate_number(
+        key=f"PAY-{today}",
+        template=f"MC-PAY-{today}-{{seq:05d}}",
+        is_taken=lambda c: db.query(PaymentTransaction.id).filter(
+            PaymentTransaction.transaction_reference == c
+        ).first() is not None,
+    )
 
 
 # ── CREATE PAYMENT TRANSACTION ────────────────────────────────────

@@ -173,11 +173,16 @@ def generate_traceability_chain(
     ).order_by(Shipment.created_at.desc()).first()
 
     # Generate reference
+    from app.services.number_service import allocate_number
+
     today = datetime.now(timezone.utc).strftime("%Y%m%d")
-    count = db.query(TraceabilityChain).filter(
-        TraceabilityChain.chain_reference.like(f"MC-TRACE-{today}-%")
-    ).count()
-    ref = f"MC-TRACE-{today}-{str(count + 1).zfill(5)}"
+    ref = allocate_number(
+        key=f"TRACE-{today}",
+        template=f"MC-TRACE-{today}-{{seq:05d}}",
+        is_taken=lambda c: db.query(TraceabilityChain.id).filter(
+            TraceabilityChain.chain_reference == c
+        ).first() is not None,
+    )
 
     # Check for existing chain for this order
     existing = db.query(TraceabilityChain).filter(

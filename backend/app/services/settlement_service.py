@@ -26,20 +26,30 @@ from app.models.obligation import Obligation, Allocation
 
 def generate_invoice_number(db: Session) -> str:
     """Generate MC-INV-YYYYMMDD-NNNN format invoice number."""
+    from app.services.number_service import allocate_number
+
     today = datetime.now(timezone.utc).strftime("%Y%m%d")
-    count = db.query(TradeReceivable).filter(
-        TradeReceivable.invoice_number.like(f"MC-INV-{today}-%")
-    ).count()
-    return f"MC-INV-{today}-{str(count + 1).zfill(4)}"
+    return allocate_number(
+        key=f"INV-{today}",
+        template=f"MC-INV-{today}-{{seq:04d}}",
+        is_taken=lambda c: db.query(TradeReceivable.id).filter(
+            TradeReceivable.invoice_number == c
+        ).first() is not None,
+    )
 
 
 def generate_payment_reference(db: Session) -> str:
     """Generate MC-PAY-YYYYMMDD-NNNN format payment reference."""
+    from app.services.number_service import allocate_number
+
     today = datetime.now(timezone.utc).strftime("%Y%m%d")
-    count = db.query(SupplierPayment).filter(
-        SupplierPayment.reference.like(f"MC-PAY-{today}-%")
-    ).count()
-    return f"MC-PAY-{today}-{str(count + 1).zfill(4)}"
+    return allocate_number(
+        key=f"SPAY-{today}",
+        template=f"MC-PAY-{today}-{{seq:04d}}",
+        is_taken=lambda c: db.query(SupplierPayment.id).filter(
+            SupplierPayment.reference == c
+        ).first() is not None,
+    )
 
 
 # ── PAYMENT TERMS TO DAYS ─────────────────────────────────────────

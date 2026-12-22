@@ -472,12 +472,16 @@ def ship_order(
         raise HTTPException(status_code=404, detail="Order not found")
 
         # Create parent shipment record
-    today = datetime.now(timezone.utc).strftime("%Y%m%d")
-    shipment_count = db.query(Shipment).filter(
-        Shipment.shipment_reference.like(f"MC-SHIP-{today}-%")
-    ).count()
-    shipment_reference = f"MC-SHIP-{today}-{str(shipment_count + 1).zfill(4)}"
+    from app.services.number_service import allocate_number
 
+    today = datetime.now(timezone.utc).strftime("%Y%m%d")
+    shipment_reference = allocate_number(
+        key=f"SHIP-{today}",
+        template=f"MC-SHIP-{today}-{{seq:04d}}",
+        is_taken=lambda c: db.query(Shipment.id).filter(
+            Shipment.shipment_reference == c
+        ).first() is not None,
+    )
     shipment = Shipment(
         shipment_reference=shipment_reference,
         order_id=order.id,

@@ -174,8 +174,16 @@ def release_storage_space(
 # ── COOLER ASSETS ─────────────────────────────────────────────────
 
 def generate_cooler_code(db: Session) -> str:
-    count = db.query(CoolerAsset).count()
-    return f"MC-COOL-{str(count + 1).zfill(3)}"
+    from app.services.number_service import allocate_number
+
+    return allocate_number(
+        key="COOL",
+        template="MC-COOL-{seq:03d}",
+        start=db.query(CoolerAsset).count() + 1,
+        is_taken=lambda c: db.query(CoolerAsset.id).filter(
+            CoolerAsset.asset_code == c
+        ).first() is not None,
+    )
 
 
 def register_cooler(

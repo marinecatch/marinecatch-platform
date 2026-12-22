@@ -40,15 +40,24 @@ def generate_member_id(db: Session, role: str) -> str:
     Format: MC-FSH-000001
     Thread-safe via database sequence.
     """
+    from app.services.number_service import allocate_number
+
     prefix = ROLE_PREFIX.get(role.lower(), "MBR")
 
-    # Count existing profiles with same prefix
+    # Atomic counter per role. The first time a role is seen it starts
+    # after the profiles that already exist.
     existing = db.query(ComplianceProfile).filter(
         ComplianceProfile.member_id.like(f"MC-{prefix}-%")
     ).count()
 
-    sequence = existing + 1
-    return f"MC-{prefix}-{str(sequence).zfill(6)}"
+    return allocate_number(
+        key=f"MEMBER-{prefix}",
+        template=f"MC-{prefix}-{{seq:06d}}",
+        start=existing + 1,
+        is_taken=lambda c: db.query(ComplianceProfile.id).filter(
+            ComplianceProfile.member_id == c
+        ).first() is not None,
+    )
 
 
 def create_compliance_profile(
