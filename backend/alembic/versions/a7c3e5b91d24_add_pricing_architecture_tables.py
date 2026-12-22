@@ -181,7 +181,7 @@ def upgrade() -> None:
         sa.column("min_basket_kes", sa.Numeric), sa.column("loss_allowance_pct", sa.Numeric),
         sa.column("storage_days_default", sa.Integer), sa.column("notes", sa.Text),
     )
-    op.bulk_insert(policy, [
+    policy_rows = [
         {"mode": "traded", "price_tier": "wholesale",
          "target_margin": 0.20, "floor_margin": 0.10, "min_contribution_per_kg_kes": 100,
          "min_basket_kes": 12000, "loss_allowance_pct": 0.04, "storage_days_default": 3,
@@ -198,7 +198,14 @@ def upgrade() -> None:
         {"mode": "coordinated", "price_tier": "retail",
          "seller_commission": 0.10, "buyer_fee": 0.04,
          "notes": "Owner approved 22 Dec 2026. Minimum fee per order still to be set."},
-    ])
+    ]
+        # bulk_insert needs every row to carry the same columns
+    for row in policy_rows:
+        for column in ("target_margin", "floor_margin", "min_contribution_per_kg_kes",
+                       "seller_commission", "buyer_fee", "min_basket_kes",
+                       "loss_allowance_pct", "storage_days_default"):
+            row.setdefault(column, None)
+    op.bulk_insert(policy, policy_rows)
 
     rules = sa.table(
         "product_rules",
