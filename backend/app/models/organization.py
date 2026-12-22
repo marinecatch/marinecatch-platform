@@ -20,7 +20,7 @@
 # Organization model is the foundation for answering all three.
 
 from sqlalchemy import (
-    Column, Integer, String, Float, Boolean,
+    Column, Integer, String, Float, Boolean,CheckConstraint,
     DateTime, ForeignKey, Text, Enum as SAEnum
 )
 from sqlalchemy.orm import relationship
@@ -165,12 +165,25 @@ class Organization(Base):
     is_active       = Column(Boolean, default=True, nullable=False)
     is_verified     = Column(Boolean, default=False, nullable=False)
     verification_date = Column(DateTime(timezone=True), nullable=True)
+    created_at      = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at      = Column(DateTime(timezone=True), onupdate=func.now())
+    # ── WHOLESALE ACCESS (not used yet) ──────────────────────
+    # none | applied | approved | suspended
+    wholesale_status      = Column(String(20), nullable=False, server_default="none")
+    wholesale_approved_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    wholesale_approved_at = Column(DateTime(timezone=True), nullable=True)
+    credit_approved       = Column(Boolean, nullable=False, server_default="false")
     notes           = Column(Text, nullable=True)
 
     # ── TIMESTAMPS ────────────────────────────────────────────
     created_at      = Column(DateTime(timezone=True), server_default=func.now())
     updated_at      = Column(DateTime(timezone=True), onupdate=func.now())
-
+    
+    __table_args__ = (
+        CheckConstraint(
+            "wholesale_status IN ('none', 'applied', 'approved', 'suspended')",
+            name="ck_organizations_wholesale_status"),
+    )
     # ── RELATIONSHIPS ─────────────────────────────────────────
     owner           = relationship("User", foreign_keys=[owner_user_id])
 

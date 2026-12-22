@@ -18,7 +18,7 @@
 #           stored in Ukunda cold storage, selling to Sea Harvest
 
 from sqlalchemy import (
-    Column, Integer, String, Float, Boolean,
+    Column, Integer, String, Float, Boolean,Numeric,
     DateTime, ForeignKey, Text, Enum as SAEnum
 )
 from sqlalchemy.orm import relationship
@@ -231,6 +231,13 @@ class InventoryLot(Base):
     min_price_per_kg      = Column(Float, nullable=True)
     # Floor price — won't sell below this
     # Useful for negotiations with processors
+    
+    # ── WHOLESALE PRICING (not used yet) ──────────────────────
+    # selling_price_per_kg stays the retail price; min_price_per_kg is the floor.
+    wholesale_price_per_kg = Column(Numeric(14, 2), nullable=True)
+    landed_cost_per_kg     = Column(Numeric(14, 2), nullable=True)
+    price_set_by           = Column(Integer, ForeignKey("users.id"), nullable=True)
+    price_set_at           = Column(DateTime(timezone=True), nullable=True)
 
     # ── FEES (Revenue Stack) ──────────────────────────────────
     # These are added ON TOP of the fish price

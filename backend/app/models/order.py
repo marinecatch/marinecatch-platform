@@ -1,5 +1,5 @@
 # # app/models/order.py
-from sqlalchemy import Column, Integer, String, Float
+from sqlalchemy import Column, Integer, String, Float,Numeric
 from sqlalchemy import DateTime, ForeignKey, Text, Enum as SAEnum
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
@@ -43,6 +43,11 @@ class Order(Base):
     landing_site      = Column(String(50), nullable=True)
     quantity_kg       = Column(Float, nullable=False)
     price_per_kg      = Column(Float, nullable=False)
+        # Pricing snapshot (not used yet): retail or wholesale, landed cost and fee lines
+    price_tier        = Column(String(20), nullable=True)
+    unit_cost_snapshot = Column(Numeric(14, 2), nullable=True)
+    buyer_fee_kes     = Column(Numeric(14, 2), nullable=True)
+    fulfilment_kes    = Column(Numeric(14, 2), nullable=True)
     total_kes         = Column(Float, nullable=False)
     platform_fee_kes  = Column(Float, nullable=False)
     net_to_fisher_kes = Column(Float, nullable=False)
