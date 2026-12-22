@@ -5,7 +5,7 @@ settings only: nothing reads these tables or columns yet, so prices,
 quotes and orders behave exactly as before.
 
 Revision ID: a7c3e5b91d24
-Revises: c8f2a6d1b9e3
+Revises: c3d4e5f6a7b8
 Create Date: 2026-12-22 12:00:00
 
 """
@@ -17,7 +17,7 @@ import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
 revision: str = 'a7c3e5b91d24'
-down_revision: Union[str, Sequence[str], None] = 'c8f2a6d1b9e3'
+down_revision: Union[str, Sequence[str], None] = "c3d4e5f6a7b8"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
