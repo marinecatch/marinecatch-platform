@@ -30,6 +30,7 @@ from app.services.inventory_service import (
 )
 from app.api.v1.routes.users import get_current_user
 from app.services.fee_service import calculate_full_fee_breakdown
+from app.services import pricing_service
 from app.models.inventory_lot import InventoryLot, LotStatus
 from app.models.user import User
 from app.services.ledger_service import record_stock_purchase
@@ -623,11 +624,15 @@ def get_lot_quote(
             )
         )
 
+    if pricing_service.is_new_model():
+        return pricing_service.build_quote(db, lot, quantity_kg)
+
     breakdown = calculate_full_fee_breakdown(
         lot=lot,
         quantity_kg=quantity_kg,
     )
-
+    # The buyer page reads this at the top level
+    breakdown["total_buyer_pays_kes"] = breakdown["totals"]["total_buyer_pays_kes"]
     return breakdown
 
 # ── INTERNAL — reserve stock for an order ─────────────────────────
@@ -716,6 +721,10 @@ def get_fee_breakdown(
             status_code=400,
             detail=f"Only {lot.available_kg}kg available"
         )
+
+    if pricing_service.is_new_model():
+        return pricing_service.build_quote(
+            db, lot, quantity_kg, storage_days=storage_days)
 
     return calculate_full_fee_breakdown(
         lot=                  lot,

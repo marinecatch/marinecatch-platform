@@ -58,6 +58,12 @@ class Settings(BaseSettings):
     MEDIA_CDN_BASE_URL:   str = ""   # e.g. https://media.marinecatchafrica.com
     MAX_UPLOAD_MB:        int = 10
 
+    # Pricing: which fee rule quotes and orders use.
+    #   "legacy" = the two old fee engines, exactly as before (default)
+    #   "new"    = the single rule in app/services/pricing_service.py
+    # Flip with PRICING_FEE_MODEL=new in /home/ubuntu/.env, then restart.
+    PRICING_FEE_MODEL:    str = "legacy"
+
     class Config:
         env_file = str(ENV_FILE)
         env_file_encoding = "utf-8"

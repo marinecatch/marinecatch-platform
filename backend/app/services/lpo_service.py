@@ -26,6 +26,7 @@ from app.models.user import User
 from app.models.inventory_lot import InventoryLot, LotStatus
 from app.services.inventory_service import reserve_stock
 from app.services.fee_service import calculate_full_fee_breakdown
+from app.services import pricing_service
 
 
 # ── CREATE LPO ORDER ──────────────────────────────────────────────
@@ -93,11 +94,23 @@ def create_lpo_order(
         )
 
     # Calculate fees
-    fees = calculate_full_fee_breakdown(
-        lot=                  lot,
-        quantity_kg=          quantity_kg,
-        delivery_distance_km= delivery_distance_km,
-    )
+    if pricing_service.is_new_model():
+        priced = pricing_service.order_fields(
+            pricing_service.build_quote(db, lot, quantity_kg, buyer_id=buyer_id)
+        )
+    else:
+        fees = calculate_full_fee_breakdown(
+            lot=                  lot,
+            quantity_kg=          quantity_kg,
+            delivery_distance_km= delivery_distance_km,
+        )
+        priced = {
+            "price_per_kg":      lot.selling_price_per_kg,
+            "total_kes":         fees["totals"]["total_buyer_pays_kes"],
+            "platform_fee_kes":  fees["fees"]["commission"]["commission_kes"],
+            "net_to_fisher_kes": fees["totals"]["net_to_seller_kes"],
+            "commission_rate":   fees["fees"]["commission"]["commission_rate"],
+        }
 
     # Reserve stock
     reserve_stock(db, lot_id, quantity_kg)
@@ -123,17 +136,13 @@ def create_lpo_order(
         species           = lot.species,
         landing_site      = lot.landing_site,
         quantity_kg       = quantity_kg,
-        price_per_kg      = lot.selling_price_per_kg,
-        total_kes         = fees["totals"]["total_buyer_pays_kes"],
-        platform_fee_kes  = fees["fees"]["commission"]["commission_kes"],
-        net_to_fisher_kes = fees["totals"]["net_to_seller_kes"],
-        commission_rate   = fees["fees"]["commission"]["commission_rate"],
         delivery_address  = delivery_address,
         delivery_distance_km = delivery_distance_km,
         payment_terms_days   = payment_terms_days,
         status            = OrderStatus.CONFIRMED,
         reserved_until    = None,
         notes             = " | ".join(full_notes) if full_notes else None,
+        **priced,
     )
 
     db.add(order)

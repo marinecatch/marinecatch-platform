@@ -31,6 +31,7 @@ from app.services.inventory_service import (
     calculate_order_value,
 )
 from app.services.ledger_service import sync_ledger_safely
+from app.services import pricing_service
 
 # ── PLACE ORDER ───────────────────────────────────────────────────
 def place_order(
@@ -100,7 +101,21 @@ def place_order(
     reserve_stock(db, lot_id, quantity_kg)
 
     # Step 6 — calculate full price breakdown
-    value = calculate_order_value(lot, quantity_kg)
+    # PRICING_FEE_MODEL=legacy keeps the old engine; "new" uses the single
+    # rule in pricing_service (the same one /quote shows the buyer).
+    if pricing_service.is_new_model():
+        priced = pricing_service.order_fields(
+            pricing_service.build_quote(db, lot, quantity_kg, buyer_id=buyer_id)
+        )
+    else:
+        value = calculate_order_value(lot, quantity_kg)
+        priced = {
+            "price_per_kg":      lot.selling_price_per_kg,
+            "total_kes":         value["total_buyer_pays_kes"],
+            "platform_fee_kes":  value["platform_commission_kes"],
+            "net_to_fisher_kes": value["net_to_seller_kes"],
+            "commission_rate":   value["commission_rate"],
+        }
 
     # Step 7 — determine order type from lot ownership
     if lot.ownership_type == "marinecatch_owned":
@@ -119,14 +134,10 @@ def place_order(
         species           = lot.species,
         landing_site      = lot.landing_site,
         quantity_kg       = quantity_kg,
-        price_per_kg      = lot.selling_price_per_kg,
-        total_kes         = value["total_buyer_pays_kes"],
-        platform_fee_kes  = value["platform_commission_kes"],
-        net_to_fisher_kes = value["net_to_seller_kes"],
-        commission_rate   = value["commission_rate"],
         delivery_address  = delivery_address,
         notes             = notes,
         status            = OrderStatus.PENDING_PAYMENT,
+        **priced,
     )
 
     db.add(order)
