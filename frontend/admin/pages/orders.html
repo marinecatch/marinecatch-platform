@@ -222,6 +222,7 @@ function renderOrders(orders) {
                 <th>Buyer</th>
                 <th>Species</th>
                 <th>Qty</th>
+                <th>Price/kg</th>
                 <th>Total</th>
                 <th>Type</th>
                 <th>LPO Ref</th>
@@ -236,6 +237,9 @@ function renderOrders(orders) {
                     <td>${o.buyer_name || '—'}</td>
                     <td>${(o.species || '—').replace('_',' ')}</td>
                     <td>${o.quantity_kg}kg</td>
+                    <td>${o.price_per_kg ? formatKES(o.price_per_kg) : '—'}
+                        ${o.price_tier === 'wholesale' ? '<span class="badge badge-success">Wholesale</span>'
+                          : (o.price_tier === 'retail' ? '<span class="badge badge-neutral">Retail</span>' : '')}</td>
                     <td>${formatKES(o.total_kes)}</td>
                     <td><span class="badge badge-neutral">${o.order_type || 'marketplace'}</span></td>
                     <td>${o.lpo_reference || '—'}</td>

@@ -148,6 +148,10 @@
                     <label class="form-label">Selling Price per kg (KES) *</label>
                     <input type="number" id="cl-selling-price" class="form-control" placeholder="e.g. 780" min="1">
                 </div>
+                <div class="form-group" id="cl-override-group" style="display:none;">
+                    <label class="form-label">Override reason <span style="font-weight:400; color:#a0aec0;">(this price is below the floor; an admin may save it with a reason, which is logged)</span></label>
+                    <input type="text" id="cl-override" class="form-control" placeholder="e.g. clearing stock before spoilage">
+                </div>
                 <div class="form-group">
                     <label class="form-label">Ownership Type *</label>
                     <select id="cl-ownership" class="form-control" onchange="onOwnershipChange()">
@@ -243,9 +247,26 @@
                     <input type="number" id="modal-weight" class="form-control" placeholder="e.g. 50" min="1">
                 </div>
                 <div class="form-group">
-                    <label class="form-label">Price per kg (KES)</label>
+                    <label class="form-label">Retail price per kg (KES)</label>
                     <input type="number" id="modal-price" class="form-control" placeholder="e.g. 780" min="1">
                 </div>
+                <div class="form-group">
+                    <label class="form-label">Wholesale price per kg (KES) <span style="font-weight:400; color:#a0aec0;">(approved wholesale buyers only; leave blank to keep as is, 0 to remove)</span></label>
+                    <input type="number" id="modal-wholesale" class="form-control" placeholder="e.g. 700" min="0">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Landed cost per kg (KES) <span style="font-weight:400; color:#a0aec0;">(optional, MarineCatch-owned lots; blank to keep as is)</span></label>
+                    <input type="number" id="modal-landed" class="form-control" placeholder="e.g. 570" min="0">
+                </div>
+                <div style="margin-bottom:12px;">
+                    <button class="btn btn-outline btn-sm" type="button" onclick="suggestPrices()">Suggest prices from cost</button>
+                    <div id="modal-suggest" style="display:none; margin-top:8px; background:#f7fafc; padding:10px; border-radius:6px; font-size:13px;"></div>
+                </div>
+                <div class="form-group" id="modal-override-group" style="display:none;">
+                    <label class="form-label">Override reason <span style="font-weight:400; color:#a0aec0;">(price is below the floor; logged)</span></label>
+                    <input type="text" id="modal-override" class="form-control">
+                </div>
+                <div id="modal-error" style="display:none; color:#c53030; font-size:13px; margin-bottom:12px;"></div>
                 <div style="display:flex; gap:8px; justify-content:flex-end;">
                     <button class="btn btn-outline" onclick="closeModal()">Cancel</button>
                     <button class="btn btn-primary" onclick="setPrice()">Set Price</button>
@@ -418,6 +439,8 @@ async function submitCreateLot() {
     if (purchase)  url += `&purchase_price_per_kg=${purchase}`;
     if (fisherId)  url += `&fisher_user_id=${fisherId}`;
     if (onCredit)  url += `&purchase_terms=${terms}&supplier_user_id=${supplierId}`;
+    const overrideReason = document.getElementById('cl-override').value.trim();
+    if (overrideReason) url += `&override_reason=${encodeURIComponent(overrideReason)}`;
 
     try {
         const res = await fetch(url, {
@@ -428,10 +451,13 @@ async function submitCreateLot() {
         if (res.ok) {
             closeCreateLot();
             loadInventory();
-            alert(`✅ Lot created: ${data.lot_number}`);
+            alert(`✅ Lot created: ${data.lot_number}` +
+                  (data.price_warning ? `\n\n⚠️ ${data.price_warning}` : ''));
         } else {
-            errEl.textContent = data.detail || 'Failed to create lot.';
+            const msg = typeof data.detail === 'string' ? data.detail : 'Failed to create lot.';
+            errEl.textContent = msg;
             errEl.style.display = 'block';
+            if (/override/i.test(msg)) document.getElementById('cl-override-group').style.display = 'block';
         }
     } catch(e) {
         errEl.textContent = 'Network error. Please try again.';
@@ -451,6 +477,8 @@ async function loadInventory() {
 
     let lots = Array.isArray(data) ? data : (data.lots || data.items || []);
     if (species) lots = lots.filter(l => l.species === species);
+    lotsById = {};
+    lots.forEach(l => { lotsById[l.id] = l; });
 
     // Stats
     document.getElementById('stat-total').textContent = lots.length;
@@ -485,7 +513,8 @@ async function loadInventory() {
                 <th>Weight</th>
                 <th>Available</th>
                 <th>Reserved</th>
-                <th>Price/kg</th>
+                <th>Retail/kg</th>
+                <th>Wholesale/kg</th>
                 <th>Location</th>
                 <th>Ownership</th>
                 <th>Fisher</th>
@@ -505,6 +534,7 @@ async function loadInventory() {
                     <td>${l.selling_price_per_kg > 0
                         ? formatKES(l.selling_price_per_kg)
                         : '<span class="badge badge-warning">Unpriced</span>'}</td>
+                    <td>${l.wholesale_price_per_kg > 0 ? formatKES(l.wholesale_price_per_kg) : '—'}</td>
                     <td>${l.landing_site || '—'}</td>
                     <td>${(l.ownership_type || '—').replace(/_/g, ' ')}</td>
                     <td>${l.source_name || '—'}</td>
@@ -534,11 +564,63 @@ async function loadInventory() {
         </table></div>`;
 }
 
+let lotsById = {};
+let lastSuggestion = null;
+
 function openModal(lotId, lotNumber) {
     currentLotId = lotId;
+    const lot = lotsById[lotId] || {};
     document.getElementById('modal-lot-id').textContent = lotNumber;
     document.getElementById('modal-price').value = '';
+    document.getElementById('modal-weight').value = '';
+    document.getElementById('modal-wholesale').value = '';
+    document.getElementById('modal-landed').value = '';
+    document.getElementById('modal-override').value = '';
+    document.getElementById('modal-override-group').style.display = 'none';
+    document.getElementById('modal-error').style.display = 'none';
+    document.getElementById('modal-suggest').style.display = 'none';
+    lastSuggestion = null;
+    document.getElementById('modal-price').placeholder =
+        lot.selling_price_per_kg ? `now ${lot.selling_price_per_kg}` : 'e.g. 780';
+    document.getElementById('modal-wholesale').placeholder =
+        lot.wholesale_price_per_kg ? `now ${lot.wholesale_price_per_kg}` : 'none set';
+    document.getElementById('modal-landed').placeholder =
+        lot.landed_cost_per_kg ? `now ${lot.landed_cost_per_kg}` : 'not set';
     document.getElementById('modal').style.display = 'flex';
+}
+
+async function suggestPrices() {
+    const box = document.getElementById('modal-suggest');
+    box.style.display = 'block';
+    box.textContent = 'Working it out…';
+    const landed = parseFloat(document.getElementById('modal-landed').value);
+    if (landed > 0) {
+        box.textContent = 'Save the landed cost first, then ask for a suggestion.';
+        return;
+    }
+    const data = await apiGet(`/api/v1/inventory/${currentLotId}/price/suggest`);
+    if (!data || data.detail) {
+        box.textContent = (data && data.detail) || 'Could not get a suggestion.';
+        return;
+    }
+    if (!data.wholesale) {
+        box.textContent = data.message || 'No cost-based suggestion for this lot.';
+        lastSuggestion = null;
+        return;
+    }
+    lastSuggestion = data;
+    const w = data.wholesale, r = data.retail;
+    box.innerHTML = `
+        Landed cost: <strong>KES ${data.landed_cost_per_kg}</strong>/kg (${brEsc(data.cost_source || '')})<br>
+        Wholesale: <strong>${w.price_per_kg}</strong> (floor ${w.floor_per_kg}, profit ${w.profit_per_kg}/kg)<br>
+        Retail: <strong>${r.price_per_kg}</strong> (floor ${r.floor_per_kg}, profit ${r.profit_per_kg}/kg)<br>
+        <button class="btn btn-primary btn-sm" type="button" style="margin-top:8px;" onclick="useSuggestion()">Use these prices</button>`;
+}
+
+function useSuggestion() {
+    if (!lastSuggestion) return;
+    document.getElementById('modal-price').value = lastSuggestion.retail.price_per_kg;
+    document.getElementById('modal-wholesale').value = lastSuggestion.wholesale.price_per_kg;
 }
 
 function closeModal() {
@@ -548,20 +630,35 @@ function closeModal() {
 
 async function setPrice() {
     if (!currentLotId) return;
+    const errEl  = document.getElementById('modal-error');
+    errEl.style.display = 'none';
     const price  = parseFloat(document.getElementById('modal-price').value);
     const weight = parseFloat(document.getElementById('modal-weight').value);
-    if (!price || price <= 0) {
-        alert('Please enter a valid price.');
+    const wsRaw  = document.getElementById('modal-wholesale').value.trim();
+    const lcRaw  = document.getElementById('modal-landed').value.trim();
+    const reason = document.getElementById('modal-override').value.trim();
+    const payload = {};
+    if (price > 0) payload.selling_price_per_kg = price;
+    if (wsRaw !== '' && !isNaN(parseFloat(wsRaw))) payload.wholesale_price_per_kg = parseFloat(wsRaw);
+    if (lcRaw !== '' && !isNaN(parseFloat(lcRaw))) payload.landed_cost_per_kg = parseFloat(lcRaw);
+    if (weight && weight > 0) payload.weight_kg = weight;
+    if (reason) payload.override_reason = reason;
+    if (!payload.selling_price_per_kg && payload.wholesale_price_per_kg === undefined
+            && payload.landed_cost_per_kg === undefined && !payload.weight_kg) {
+        errEl.textContent = 'Enter a retail price, a wholesale price or a landed cost.';
+        errEl.style.display = 'block';
         return;
     }
-    const payload = { selling_price_per_kg: price };
-    if (weight && weight > 0) payload.weight_kg = weight;
     const result = await apiPatch(`/api/v1/inventory/${currentLotId}`, payload);
     if (result && result.success) {
         closeModal();
         loadInventory();
+        if (result.price_warning) alert('⚠️ ' + result.price_warning);
     } else {
-        alert('Failed to update price. ' + (result?.detail || ''));
+        const msg = typeof result?.detail === 'string' ? result.detail : 'Failed to update price.';
+        errEl.textContent = msg;
+        errEl.style.display = 'block';
+        if (/override/i.test(msg)) document.getElementById('modal-override-group').style.display = 'block';
     }
 }
 

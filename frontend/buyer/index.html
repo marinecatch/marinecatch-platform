@@ -574,21 +574,60 @@ function removeFromCart(index) {
     renderCart();
 }
 
-function renderCart() {
+// Prices from the server (POST /orders/cart-quote) for the signed-in buyer.
+// null until it answers, or when it is not available (not logged in, or the
+// new pricing rule is not switched on); the cart then shows the listed prices.
+let cartQuote = null;
+let cartQuoteSeq = 0;
+
+async function refreshCartQuote() {
+    const seq = ++cartQuoteSeq;
+    if (!token || !cart.length) { cartQuote = null; return; }
+    try {
+        const res = await fetch(`${API}/api/v1/orders/cart-quote`, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json', 'Authorization': `Bearer ${token}`},
+            body: JSON.stringify({ items: cart.map(c => ({ lot_id: c.lot_id, quantity_kg: c.quantity_kg })) })
+        });
+        const data = res.ok ? await res.json() : null;
+        if (seq !== cartQuoteSeq) return;
+        cartQuote = data;
+    } catch (e) {
+        if (seq !== cartQuoteSeq) return;
+        cartQuote = null;
+    }
+    renderCart(true);
+}
+
+function renderCart(fromQuote) {
     const el = document.getElementById('cart-items');
     if (!cart.length) {
+        cartQuote = null;
         el.innerHTML = '<div class="empty" style="padding:20px; text-align:center; color:#a0aec0;">Your cart is empty.</div>';
         return;
     }
+    if (!fromQuote) refreshCartQuote();
+    const byLot = {};
+    if (cartQuote && cartQuote.lines) cartQuote.lines.forEach(l => { byLot[l.lot_id] = l; });
+    const lotCount = {};
+    cart.forEach(c => { lotCount[c.lot_id] = (lotCount[c.lot_id] || 0) + 1; });
     let total = 0;
     const rows = cart.map((item, i) => {
-        const lineTotal = item.quantity_kg * item.price_per_kg;
+        const sl = lotCount[item.lot_id] === 1 ? byLot[item.lot_id] : null;
+        const unit = sl ? sl.price_per_kg : item.price_per_kg;
+        const lineTotal = item.quantity_kg * unit;
         total += lineTotal;
+        let note = '';
+        if (sl && sl.price_tier === 'wholesale') {
+            note = ' · <span style="color:#276749; font-weight:600;">wholesale price</span>';
+        } else if (sl && sl.wholesale && !sl.wholesale.applied && item.quantity_kg < sl.wholesale.min_kg) {
+            note = ` · <span style="color:#975a16;">wholesale from ${sl.wholesale.min_kg}kg</span>`;
+        }
         return `
         <div style="display:flex; justify-content:space-between; align-items:center; padding:10px 0; border-bottom:1px solid #f1f5f9;">
             <div>
                 <div style="font-weight:600; color:#2d3748; text-transform:capitalize;">${item.species}</div>
-                <div style="font-size:12px; color:#718096;">${item.quantity_kg}kg · ${item.landing_site}</div>
+                <div style="font-size:12px; color:#718096;">${item.quantity_kg}kg · ${item.landing_site}${note}</div>
             </div>
             <div style="display:flex; align-items:center; gap:10px;">
                 <span style="font-weight:600; color:#2b6cb0;">KES ${lineTotal.toLocaleString()}</span>
@@ -598,11 +637,27 @@ function renderCart() {
         </div>`;
     }).join('');
 
+    let basketNote = '';
+    const b = cartQuote && cartQuote.basket;
+    const hasWholesaleLines = cartQuote && cartQuote.lines && cartQuote.lines.some(l => l.wholesale);
+    if (b && hasWholesaleLines) {
+        if (b.wholesale_applied) {
+            basketNote = '<div style="margin-top:10px; padding:8px 10px; background:#f0fff4; color:#276749; border-radius:6px; font-size:13px;">Wholesale prices applied to this basket.</div>';
+        } else if (b.shortfall_kes > 0) {
+            basketNote = `<div style="margin-top:10px; padding:8px 10px; background:#fffaf0; color:#975a16; border-radius:6px; font-size:13px;">Add KES ${Math.ceil(b.shortfall_kes).toLocaleString()} more to your basket to get wholesale prices.</div>`;
+        }
+    }
+    const payNote = cartQuote && cartQuote.combined_total_kes
+        ? `<div style="display:flex; justify-content:space-between; margin-top:6px; font-size:13px; color:#4a5568;">
+               <span>Estimated total to pay (with fees)</span>
+               <span>KES ${Number(cartQuote.combined_total_kes).toLocaleString()}</span>
+           </div>`
+        : '';
     el.innerHTML = rows + `
         <div style="display:flex; justify-content:space-between; margin-top:12px; padding-top:12px; border-top:2px solid #e2e8f0;">
             <span style="font-weight:700; color:#2d3748;">Total</span>
             <span style="font-weight:700; color:#2b6cb0; font-size:18px;">KES ${total.toLocaleString()}</span>
-        </div>`;
+        </div>` + payNote + basketNote;
 }
 
 let currentPaymentTiming = 'pay_now';
@@ -1157,14 +1212,36 @@ async function getQuote() {
     const qty = parseFloat(document.getElementById('o-quantity').value);
     if (!qty || qty <= 0) return;
     try {
-        const res  = await fetch(`${API}/api/v1/inventory/${currentLot.id}/quote?quantity_kg=${qty}`);
+        const headers = token ? { 'Authorization': `Bearer ${token}` } : {};
+        const res  = await fetch(`${API}/api/v1/inventory/${currentLot.id}/quote?quantity_kg=${qty}`, { headers });
         const data = await res.json();
         const q = document.getElementById('o-quote');
-        q.innerHTML = `
-            <strong>Price Breakdown:</strong><br>
-            Fish value: KES ${data.fish_value_kes?.toLocaleString()}<br>
-            Commission: KES ${data.platform_commission_kes?.toLocaleString()}<br>
-            <strong>Total: KES ${data.total_buyer_pays_kes?.toLocaleString()}</strong>`;
+        if (!res.ok) {
+            q.textContent = typeof data.detail === 'string' ? data.detail : 'Could not get a price.';
+            q.style.display = 'block';
+            return;
+        }
+        const money = n => 'KES ' + Number(n || 0).toLocaleString();
+        const fees = data.fees || {};
+        let html = '<strong>Price Breakdown:</strong><br>';
+        if (data.pricing_model === 'new') {
+            const tierTag = data.price_tier === 'wholesale' ? ' <strong>(wholesale price)</strong>' : '';
+            html += `Price: ${money(data.price_per_kg)}/kg${tierTag}<br>`;
+            html += `Fish value: ${money(data.fish_value_kes)}<br>`;
+            const bf = fees.buyer_fee && fees.buyer_fee.buyer_fee_kes;
+            const fu = fees.fulfilment && fees.fulfilment.fulfilment_kes;
+            if (bf > 0) html += `Service fee: ${money(bf)}<br>`;
+            if (fu > 0) html += `Handling and storage: ${money(fu)}<br>`;
+            const w = data.wholesale;
+            if (w && !w.applied) {
+                html += `<span style="color:#718096;">Wholesale prices apply from ${w.min_kg}kg and ${money(w.min_basket_kes)} per order.</span><br>`;
+            }
+        } else {
+            html += `Fish value: ${money(data.fish_value_kes)}<br>`;
+            html += `Commission: ${money(data.platform_commission_kes)}<br>`;
+        }
+        html += `<strong>Total: ${money(data.total_buyer_pays_kes)}</strong>`;
+        q.innerHTML = html;
         q.style.display = 'block';
     } catch(e) {}
 }

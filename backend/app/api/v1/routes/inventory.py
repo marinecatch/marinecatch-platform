@@ -163,6 +163,12 @@ def admin_list_all_lots(
                 "available_kg":         lot.available_kg,
                 "reserved_kg":          lot.reserved_kg,
                 "selling_price_per_kg": lot.selling_price_per_kg,
+                "wholesale_price_per_kg": (float(lot.wholesale_price_per_kg)
+                                           if lot.wholesale_price_per_kg is not None else None),
+                "purchase_price_per_kg": lot.purchase_price_per_kg,
+                "landed_cost_per_kg":   (float(lot.landed_cost_per_kg)
+                                         if lot.landed_cost_per_kg is not None else None),
+                "min_price_per_kg":     lot.min_price_per_kg,
                 "grade":                lot.grade,
                 "condition":            lot.condition,
                 "landing_site":         lot.landing_site,
