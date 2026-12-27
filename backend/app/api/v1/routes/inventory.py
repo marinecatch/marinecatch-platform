@@ -31,6 +31,7 @@ from app.services.inventory_service import (
 from app.api.v1.routes.users import get_current_user
 from app.services.fee_service import calculate_full_fee_breakdown
 from app.services import pricing_service
+from types import SimpleNamespace
 from app.models.inventory_lot import InventoryLot, LotStatus
 from app.models.user import User
 from app.services.ledger_service import record_stock_purchase
@@ -292,6 +293,7 @@ class LotActionRequest(BaseModel):
     selling_price_per_kg: Optional[float] = None
     sold_kg:               Optional[float] = None
     notes:                  Optional[str]  = None
+    override_reason:        Optional[str]  = None  # admin only, for a price below the floor
 
 
 @router.post("/{lot_id}/action")
@@ -315,10 +317,15 @@ def lot_action(
         raise HTTPException(status_code=403, detail="You can only manage your own lots")
 
     action = payload.action
+    price_check = None
 
     if action == "update_price":
         if not payload.selling_price_per_kg or payload.selling_price_per_kg <= 0:
             raise HTTPException(status_code=400, detail="Valid selling_price_per_kg required")
+        price_check = pricing_service.enforce_price(
+            db, lot, payload.selling_price_per_kg, user=current_user,
+            override_reason=payload.override_reason,
+            old_price=lot.selling_price_per_kg)
         lot.selling_price_per_kg = payload.selling_price_per_kg
 
     elif action == "mark_reserved":
@@ -365,7 +372,7 @@ def lot_action(
     db.commit()
     db.refresh(lot)
 
-    return {
+    response = {
         "success":              True,
         "lot_number":           lot.lot_number,
         "lot_status":           lot.lot_status,
@@ -373,6 +380,9 @@ def lot_action(
         "available_kg":         lot.available_kg,
         "selling_price_per_kg": lot.selling_price_per_kg,
     }
+    if price_check and price_check.get("price_warning"):
+        response["price_warning"] = price_check["price_warning"]
+    return response
 
 # ── PUBLIC — single lot detail ────────────────────────────────────
 @router.get("/{lot_id}")
@@ -452,6 +462,7 @@ def create_lot(
     storage_location:     Optional[str]   = None,
     supplier_user_id:     Optional[int]   = None,
     purchase_terms:       str             = "paid",
+    override_reason:      Optional[str]   = None,
     current_user = Depends(get_current_user),
     db: Session  = Depends(get_db)
 ):
@@ -505,6 +516,15 @@ def create_lot(
     initial_visibility = "public"
     if ownership_type in ("marketplace", "consignment"):
        initial_visibility = "private"
+    # Price floor check (warn or enforce, per PRICING_ENFORCEMENT)
+    price_check = pricing_service.enforce_price(
+        db,
+        SimpleNamespace(
+            id=None, lot_number=None, ownership_type=ownership_type,
+            purchase_price_per_kg=purchase_price_per_kg, landed_cost_per_kg=None,
+            cold_storage_fee_per_kg_per_day=0, min_price_per_kg=min_price_per_kg),
+        selling_price_per_kg, user=current_user, override_reason=override_reason)
+
     lot = create_inventory_lot(
         db=                   db,
         source_user_id=       source_user_id,
@@ -531,8 +551,12 @@ def create_lot(
     )
     if owes_supplier:
         record_stock_purchase(db, lot, supplier_user_id, purchase_terms)
-        
-    return {
+
+    if price_check.get("_audit"):
+        pricing_service.record_breach(db, lot, price_check)
+        db.commit()
+
+    response = {
         "success":          True,
         "id":               lot.id,
         "lot_number":       lot.lot_number,
@@ -545,6 +569,9 @@ def create_lot(
         "lot_status":       lot.lot_status,
         "message":          f"Lot {lot.lot_number} created successfully"
     }
+    if price_check.get("price_warning"):
+        response["price_warning"] = price_check["price_warning"]
+    return response
 
 # ── PROTECTED — fisher sees their lots ───────────────────────────
 @router.get("/my-lots/list")
@@ -742,6 +769,7 @@ class LotUpdateRequest(BaseModel):
     visibility:           Optional[str]   = None
     notes:                Optional[str]   = None
     weight_kg:            Optional[float] = None
+    override_reason:      Optional[str]   = None  # for a price below the floor
 
 # ── PROTECTED — update lot (admin only) ──────────────────────────
 @router.patch("/{lot_id}")
@@ -759,10 +787,15 @@ def update_lot(
     if not lot:
         raise HTTPException(status_code=404, detail="Lot not found")
 
-    if payload.selling_price_per_kg is not None and payload.selling_price_per_kg > 0:
-        lot.selling_price_per_kg = payload.selling_price_per_kg
+    price_check = None
     if payload.min_price_per_kg is not None:
         lot.min_price_per_kg = payload.min_price_per_kg
+    if payload.selling_price_per_kg is not None and payload.selling_price_per_kg > 0:
+        price_check = pricing_service.enforce_price(
+            db, lot, payload.selling_price_per_kg, user=current_user,
+            override_reason=payload.override_reason,
+            old_price=lot.selling_price_per_kg)
+        lot.selling_price_per_kg = payload.selling_price_per_kg
     if payload.lot_status is not None:
         if payload.lot_status not in [st.value for st in LotStatus]:
             raise HTTPException(
@@ -798,7 +831,7 @@ def update_lot(
     db.commit()
     db.refresh(lot)
 
-    return {
+    response = {
         "success":              True,
         "lot_number":           lot.lot_number,
         "selling_price_per_kg": lot.selling_price_per_kg,
@@ -806,3 +839,6 @@ def update_lot(
         "lot_status":           lot.lot_status,
         "message":              f"Lot {lot.lot_number} updated successfully"
     }
+    if price_check and price_check.get("price_warning"):
+        response["price_warning"] = price_check["price_warning"]
+    return response

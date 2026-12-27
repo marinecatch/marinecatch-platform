@@ -8,10 +8,13 @@ Switch: settings.PRICING_FEE_MODEL
   "legacy" keeps the two old fee engines; callers use is_new_model().
   "new"    routes everything through build_quote() below.
 """
+import logging
 from decimal import Decimal
 from types import SimpleNamespace
 
 from app.services import pricing_rules as rules
+
+logger = logging.getLogger(__name__)
 
 TRADED_OWNERSHIP = ("marinecatch_owned", "contract_reserved")
 
@@ -206,3 +209,161 @@ def order_fields(quote):
         "buyer_fee_kes": buyer_fee,
         "fulfilment_kes": fees["fulfilment"]["fulfilment_kes"],
     }
+
+
+# ── PRICE FLOOR ───────────────────────────────────────────────────
+# Used when a price is set on a lot (create, edit, fisher price update).
+
+DEFAULT_TRADED = {
+    "floor_margin": "0.10",
+    "min_contribution_per_kg_kes": "100",
+    "loss_allowance_pct": "0.04",
+    "storage_days_default": 3,
+}
+
+
+def enforcement_mode():
+    from app.config import settings
+    mode = (settings.PRICING_ENFORCEMENT or "warn").strip().lower()
+    return mode if mode in ("off", "warn", "enforce") else "warn"
+
+
+def evaluate_price(lot, price, policy, lane_cost_per_kg=0, extra_direct_per_kg=0):
+    """
+    Pure: is this per-kg price at or above the lot's floor?
+
+    Two floors can apply, and the higher one wins:
+      - Cost floor, for MarineCatch-owned lots with a known cost: the higher
+        of cost/(1 - floor margin) and cost + minimum KES per kg.
+        Cost is the lot's landed_cost_per_kg if set; otherwise estimated
+        from the purchase price, the lot's storage fee for the default
+        number of days, any per-kg lot costs, the loss allowance, and the
+        standard lane cost. Ice and packaging are only counted if they are
+        entered as lot costs, so an estimate can sit a little low.
+      - The lot's own min_price_per_kg, if one was set.
+    """
+    price = rules.money(price)
+    floors = []
+    cost, source = None, None
+
+    if mode_for(lot) == "traded":
+        if getattr(lot, "landed_cost_per_kg", None):
+            cost, source = rules._d(lot.landed_cost_per_kg), "set"
+        elif getattr(lot, "purchase_price_per_kg", None):
+            storage = (rules._d(getattr(lot, "cold_storage_fee_per_kg_per_day", 0))
+                       * Decimal(str(policy.storage_days_default or 0)))
+            cost = rules.landed_cost_per_kg(
+                lot.purchase_price_per_kg,
+                storage + rules._d(extra_direct_per_kg),
+                policy.loss_allowance_pct, lane_cost_per_kg)
+            source = "estimated"
+        if cost is not None:
+            floors.append(rules.floor_price(
+                cost, policy.floor_margin, policy.min_contribution_per_kg_kes))
+
+    if getattr(lot, "min_price_per_kg", None):
+        floors.append(rules.money(lot.min_price_per_kg))
+
+    if not floors:
+        return {"applies": False, "ok": True}
+
+    floor = max(floors)
+    short = floor - price
+    return {
+        "applies": True,
+        "ok": price >= floor,
+        "floor_per_kg": _f(floor),
+        "price_per_kg": _f(price),
+        "shortfall_per_kg": _f(short) if short > 0 else 0.0,
+        "cost_per_kg": _f(cost) if cost is not None else None,
+        "cost_source": source,
+    }
+
+
+def _traded_policy(db):
+    from app.models.pricing import PricingPolicy
+    row = (db.query(PricingPolicy)
+             .filter(PricingPolicy.mode == "traded",
+                     PricingPolicy.price_tier == "retail").first())
+    return row if row is not None else SimpleNamespace(**DEFAULT_TRADED)
+
+
+def _lane_cost(db):
+    from app.models.pricing import CostLane
+    lane = (db.query(CostLane).filter(CostLane.is_active == True)
+              .order_by(CostLane.effective_from.desc()).first())
+    return lane.standard_cost_per_kg if lane is not None else 0
+
+
+def _lot_per_kg_costs(db, lot):
+    lot_id = getattr(lot, "id", None)
+    if not lot_id:
+        return 0
+    from sqlalchemy import func
+    from app.models.pricing import LotCost
+    total = (db.query(func.coalesce(func.sum(LotCost.amount), 0))
+               .filter(LotCost.lot_id == lot_id, LotCost.basis == "per_kg").scalar())
+    return total or 0
+
+
+def check_price(db, lot, price):
+    """Floor check for one lot and price, reading policy and costs."""
+    return evaluate_price(lot, price, _traded_policy(db),
+                          _lane_cost(db), _lot_per_kg_costs(db, lot))
+
+
+def _is_admin(user):
+    return str(getattr(user, "role", "")).lower() in ("admin", "userrole.admin")
+
+
+def enforce_price(db, lot, price, user=None, override_reason=None, old_price=None):
+    """
+    Check a price against the floor and act on PRICING_ENFORCEMENT.
+    Returns the check result; result["price_warning"] is set when a price
+    below the floor was allowed. Raises HTTP 400 in enforce mode unless an
+    admin supplies an override_reason. Adds a pricing_audit row when the
+    lot already exists; the caller commits.
+    """
+    from fastapi import HTTPException
+    mode = enforcement_mode()
+    if mode == "off":
+        return {"applies": False, "ok": True}
+
+    result = check_price(db, lot, price)
+    if not result["applies"] or result["ok"]:
+        return result
+
+    msg = (f"Price KES {result['price_per_kg']:,.2f}/kg is below the floor of "
+           f"KES {result['floor_per_kg']:,.2f}/kg "
+           f"(short by KES {result['shortfall_per_kg']:,.2f}/kg)")
+    reason = (override_reason or "").strip()
+
+    if mode == "enforce":
+        if not (_is_admin(user) and reason):
+            raise HTTPException(
+                status_code=400,
+                detail=msg + ". An admin can override this by giving a reason.")
+        result["overridden"] = True
+        audit_reason = f"OVERRIDE below floor ({result['floor_per_kg']}): {reason}"
+    else:
+        result["price_warning"] = msg
+        audit_reason = f"WARNING below floor ({result['floor_per_kg']}) — allowed in warn mode"
+        logger.warning("%s [lot %s]", msg, getattr(lot, "lot_number", "new"))
+
+    result["_audit"] = {"old": old_price, "new": price, "reason": audit_reason,
+                        "user_id": getattr(user, "id", None)}
+    if getattr(lot, "id", None):
+        record_breach(db, lot, result)
+    return result
+
+
+def record_breach(db, lot, result):
+    """Write the pricing_audit row for a below-floor price (caller commits)."""
+    from app.models.pricing import PricingAudit
+    a = result.pop("_audit", None)
+    if not a or not getattr(lot, "id", None):
+        return
+    db.add(PricingAudit(
+        lot_id=lot.id, field="selling_price_per_kg",
+        old_value=a["old"], new_value=a["new"],
+        reason=a["reason"], approved_by=a["user_id"]))

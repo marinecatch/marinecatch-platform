@@ -64,6 +64,13 @@ class Settings(BaseSettings):
     # Flip with PRICING_FEE_MODEL=new in /home/ubuntu/.env, then restart.
     PRICING_FEE_MODEL:    str = "legacy"
 
+    # Pricing: what happens when a price is set below the cost floor.
+    #   "off"     = no check
+    #   "warn"    = allow it, log it, record it in pricing_audit, and
+    #               return a price_warning in the response (default)
+    #   "enforce" = block it, unless an admin gives an override_reason
+    PRICING_ENFORCEMENT:  str = "warn"
+
     class Config:
         env_file = str(ENV_FILE)
         env_file_encoding = "utf-8"
