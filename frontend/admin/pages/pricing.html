@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pricing Settings — MarineCatch Admin</title>
+    <link rel="stylesheet" href="/admin/static/css/admin.css">
+</head>
+<body>
+<div class="layout">
+    <div class="sidebar-overlay" onclick="toggleSidebar()"></div>
+    <aside class="sidebar">
+        <div class="sidebar-header">
+            <div class="sidebar-logo"><img src="/landing/assets/marinecatch%20logo-01.svg" alt="MarineCatch" style="height:24px; vertical-align:middle; margin-right:6px;"> MarineCatch</div>
+            <div class="sidebar-subtitle">Admin Operations Panel</div>
+        </div>
+        <nav class="sidebar-nav">
+            <div class="nav-section">Operations</div>
+            <a href="/admin/pages/dashboard.html" class="nav-item"><span class="icon">📊</span> Dashboard</a>
+            <a href="/admin/pages/orders.html" class="nav-item"><span class="icon">📦</span> Orders</a>
+            <a href="/admin/pages/inventory.html" class="nav-item"><span class="icon">🐟</span> Inventory</a>
+            <div class="nav-section">Finance</div>
+            <a href="/admin/pages/payments.html" class="nav-item"><span class="icon">💳</span> Payments</a>
+            <a href="/admin/pages/payouts.html" class="nav-item"><span class="icon">💚</span> Fisher Payouts</a>
+            <a href="/admin/pages/settlement.html" class="nav-item active"><span class="icon">🏦</span> Settlement</a>
+            <div class="nav-section">Pricing</div>
+            <a href="/admin/pages/pricing.html" class="nav-item active"><span class="icon">🏷️</span> Pricing Settings</a>
+            <a href="/admin/pages/organizations.html" class="nav-item"><span class="icon">🏢</span> Organizations</a>
+            <div class="nav-section">Growth</div>
+            <a href="/admin/pages/sales.html" class="nav-item"><span class="icon">📈</span> Sales & CRM</a>
+            <a href="/admin/pages/newsletter.html" class="nav-item"><span class="icon">📰</span> Blue Economy Intel</a>
+            <a href="/admin/pages/whatsapp-inbox.html" class="nav-item"><span class="icon">💬</span> WhatsApp Inbox</a>
+            <div class="nav-section">Network</div>
+            <a href="/admin/pages/users.html" class="nav-item"><span class="icon">👥</span> Users</a>
+            <a href="/admin/pages/compliance.html" class="nav-item"><span class="icon">✅</span> Compliance</a>
+            <a href="/admin/pages/logistics.html" class="nav-item"><span class="icon">🚚</span> Logistics</a>
+            <a href="/admin/pages/logistics-network.html" class="nav-item"><span class="icon">🧊</span> Logistics Network</a>
+            <a href="/admin/pages/intelligence.html" class="nav-item"><span class="icon">🌍</span> Intelligence</a>
+            <div class="nav-section">Account</div>
+            <a href="#" class="nav-item" onclick="clearToken()"><span class="icon">🚪</span> Sign Out</a>
+        </nav>
+    </aside>
+
+    <main class="main">
+        <div class="topbar">
+            <button class="mobile-menu-btn" onclick="toggleSidebar()">☰</button>
+            <div>
+                <div class="page-title">Pricing Settings</div>
+                <div class="page-subtitle">Margins, fees, minimums and transport cost</div>
+            </div>
+            <div class="topbar-right">
+                <span class="admin-badge">👤 <span id="admin-name">Admin</span></span>
+                <button class="btn btn-outline btn-sm" onclick="openProfileModal()">My Account</button>
+            </div>
+        </div>
+
+        <div id="msg" class="alert" style="display:none"></div>
+
+        <div class="card">
+            <div class="card-title">What is live</div>
+            <div id="live"><div class="loading"><div class="spinner"></div>Loading...</div></div>
+        </div>
+
+        <div class="card">
+            <div class="card-title">Traded stock — MarineCatch buys and sells the fish</div>
+            <p style="font-size:13px;color:var(--text-light);margin-bottom:12px">
+                Price = landed cost ÷ (1 − margin). The floor is the higher of the floor margin and cost plus the minimum KES per kg.
+                Margins are gross margin (profit as a share of price), not markup.
+            </p>
+            <div id="traded"></div>
+        </div>
+
+        <div class="card">
+            <div class="card-title">Seller stock — marketplace and consignment</div>
+            <p style="font-size:13px;color:var(--text-light);margin-bottom:12px">
+                The seller's price is quoted gross. The commission comes out of the seller's payout. The buyer pays the seller price,
+                fulfilment at cost, and the buyer fee (at least the minimum per order).
+            </p>
+            <div id="coordinated"></div>
+        </div>
+
+        <div class="card">
+            <div class="card-title">Minimum kg for wholesale prices</div>
+            <p style="font-size:13px;color:var(--text-light);margin-bottom:12px">
+                The most specific rule wins: species and form, then species, then the default (*). Below the minimum a line is priced retail.
+            </p>
+            <div id="rules"></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px;align-items:flex-end">
+                <div><label class="form-label">Species</label><input id="nr-species" class="form-control" placeholder="e.g. tuna or *"></div>
+                <div><label class="form-label">Product form</label><input id="nr-form" class="form-control" placeholder="e.g. loin or *"></div>
+                <div><label class="form-label">Minimum kg</label><input id="nr-qty" type="number" step="0.5" class="form-control" style="width:110px"></div>
+                <button class="btn btn-primary" onclick="addRule()">Add rule</button>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-title">Transport lane cost</div>
+            <p style="font-size:13px;color:var(--text-light);margin-bottom:12px">
+                The standard transport cost per kg that goes into landed cost. Replace the starting estimate with a measured figure when you have one.
+            </p>
+            <div id="lanes"></div>
+        </div>
+
+        <div class="card">
+            <div class="card-title">Payment charges</div>
+            <div id="tariff" style="font-size:13px"></div>
+        </div>
+    </main>
+</div>
+
+<script src="/admin/static/js/admin.js"></script>
+<script>
+
+if (!requireAuth()) throw new Error('Not authenticated');
+showUser();
+
+// Escape anything that came from the database before putting it in HTML
+function esc(v) {
+    return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+// Call the API and keep the status, so errors can be shown
+async function api(method, path, body) {
+    const res = await fetch(`${API}${path}`, {
+        method,
+        headers: { 'Authorization': `Bearer ${getToken()}`, 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body)
+    });
+    if (res.status === 401) { clearToken(); return { ok: false, data: {} }; }
+    let data = {};
+    try { data = await res.json(); } catch (e) {}
+    return { ok: res.ok, status: res.status, data };
+}
+
+function errorText(r) {
+    const d = r.data && r.data.detail;
+    if (!d) return 'Something went wrong (' + (r.status || 'no response') + ')';
+    return typeof d === 'string' ? d : JSON.stringify(d);
+}
+
+function flash(id, message, ok) {
+    const el = document.getElementById(id);
+    el.className = 'alert ' + (ok ? 'alert-success' : 'alert-danger');
+    el.textContent = message;
+    el.style.display = 'block';
+    if (ok) setTimeout(() => { el.style.display = 'none'; }, 4000);
+}
+
+const pct = v => v === null || v === undefined ? '' : +(v * 100).toFixed(2);
+const frac = v => v === '' || v === null ? null : +(v / 100).toFixed(6);
+let SETTINGS = null;
+
+async function load() {
+    const r = await api('GET', '/api/v1/pricing/settings');
+    if (!r.ok) { flash('msg', errorText(r), false); return; }
+    SETTINGS = r.data;
+    renderLive(); renderTraded(); renderCoordinated(); renderRules(); renderLanes();
+    document.getElementById('tariff').textContent = SETTINGS.payment_fee_tariff_rows
+        ? SETTINGS.payment_fee_tariff_rows + ' tariff rows on file.'
+        : 'No payment charge bands entered yet. They are filled in once we confirm which till or paybill carries each payment.';
+}
+
+function renderLive() {
+    const l = SETTINGS.live;
+    const model = l.fee_model === 'new'
+        ? '<span class="badge badge-success">NEW fee rule</span>'
+        : '<span class="badge badge-warning">LEGACY fees (old engines)</span>';
+    const enf = {off:'badge-neutral', warn:'badge-warning', enforce:'badge-success'}[l.enforcement] || 'badge-neutral';
+    document.getElementById('live').innerHTML = `
+        <div style="display:flex;gap:24px;flex-wrap:wrap;align-items:center">
+            <div>Fee rule: ${model}</div>
+            <div>Price floor: <span class="badge ${enf}">${esc(l.enforcement.toUpperCase())}</span></div>
+        </div>
+        <p style="font-size:12px;color:var(--text-light);margin-top:10px">${esc(l.note)}
+            Use PRICING_FEE_MODEL (legacy or new) and PRICING_ENFORCEMENT (off, warn or enforce).</p>`;
+}
+
+function field(id, label, value, step, suffix) {
+    return `<div style="min-width:130px"><label class="form-label">${label}</label>
+        <div style="display:flex;align-items:center;gap:4px">
+        <input id="${id}" type="number" step="${step}" class="form-control" style="width:110px" value="${value ?? ''}">
+        <span style="font-size:12px;color:var(--text-light)">${suffix}</span></div></div>`;
+}
+
+function renderTraded() {
+    const rows = SETTINGS.policies.filter(p => p.mode === 'traded');
+    document.getElementById('traded').innerHTML = rows.map(p => `
+        <div style="border:1px solid var(--border);border-radius:8px;padding:14px;margin-bottom:12px">
+            <strong style="text-transform:capitalize">${esc(p.price_tier)} price</strong>
+            <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;align-items:flex-end">
+                ${field('t'+p.id+'-target','Target margin',pct(p.target_margin),'0.5','%')}
+                ${field('t'+p.id+'-floor','Floor margin',pct(p.floor_margin),'0.5','%')}
+                ${field('t'+p.id+'-contrib','Minimum profit per kg',p.min_contribution_per_kg_kes,'10','KES')}
+                ${field('t'+p.id+'-loss','Loss allowance',pct(p.loss_allowance_pct),'0.5','%')}
+                ${field('t'+p.id+'-days','Storage days',p.storage_days_default,'1','days')}
+                ${p.price_tier === 'wholesale' ? field('t'+p.id+'-basket','Minimum basket',p.min_basket_kes,'500','KES') : ''}
+                <button class="btn btn-primary btn-sm" onclick="saveTraded(${p.id}, '${p.price_tier}')">Save</button>
+            </div>
+        </div>`).join('');
+}
+
+function renderCoordinated() {
+    const rows = SETTINGS.policies.filter(p => p.mode === 'coordinated');
+    document.getElementById('coordinated').innerHTML = rows.map(p => `
+        <div style="border:1px solid var(--border);border-radius:8px;padding:14px;margin-bottom:12px">
+            <strong style="text-transform:capitalize">${esc(p.price_tier)} buyers</strong>
+            <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;align-items:flex-end">
+                ${field('c'+p.id+'-comm','Seller commission',pct(p.seller_commission),'0.5','%')}
+                ${field('c'+p.id+'-fee','Buyer fee',pct(p.buyer_fee),'0.5','%')}
+                ${field('c'+p.id+'-minfee','Minimum buyer fee per order',p.min_fee_per_order_kes,'5','KES')}
+                <button class="btn btn-primary btn-sm" onclick="saveCoordinated(${p.id})">Save</button>
+            </div>
+        </div>`).join('');
+}
+
+const v = id => document.getElementById(id).value;
+
+async function savePolicy(id, body) {
+    const r = await api('PUT', '/api/v1/pricing/policy/' + id, body);
+    if (!r.ok) { flash('msg', errorText(r), false); return; }
+    flash('msg', 'Saved. New quotes use these settings straight away.', true);
+    load();
+}
+
+function saveTraded(id, tier) {
+    const body = {
+        target_margin: frac(v(`t${id}-target`)), floor_margin: frac(v(`t${id}-floor`)),
+        min_contribution_per_kg_kes: +v(`t${id}-contrib`), loss_allowance_pct: frac(v(`t${id}-loss`)),
+        storage_days_default: +v(`t${id}-days`),
+    };
+    if (tier === 'wholesale') body.min_basket_kes = v(`t${id}-basket`) === '' ? null : +v(`t${id}-basket`);
+    savePolicy(id, body);
+}
+
+function saveCoordinated(id) {
+    savePolicy(id, {
+        seller_commission: frac(v(`c${id}-comm`)), buyer_fee: frac(v(`c${id}-fee`)),
+        min_fee_per_order_kes: v(`c${id}-minfee`) === '' ? null : +v(`c${id}-minfee`),
+    });
+}
+
+function renderRules() {
+    const rules = SETTINGS.product_rules;
+    document.getElementById('rules').innerHTML = `<div class="table-wrap"><table>
+        <thead><tr><th>Species</th><th>Form</th><th>Minimum kg</th><th>Active</th><th></th></tr></thead>
+        <tbody>${rules.map(r => `<tr>
+            <td>${r.species === '*' ? 'All species (*)' : esc(r.species)}</td>
+            <td>${r.product_form === '*' ? 'All forms (*)' : esc(r.product_form)}</td>
+            <td><input id="r${r.id}-qty" type="number" step="0.5" class="form-control" style="width:100px" value="${r.min_wholesale_qty}"></td>
+            <td>${r.is_active ? '<span class="badge badge-success">On</span>' : '<span class="badge badge-neutral">Off</span>'}</td>
+            <td style="white-space:nowrap">
+                <button class="btn btn-primary btn-sm" onclick="saveRule(${r.id})">Save</button>
+                ${(r.species === '*' && r.product_form === '*') ? '' :
+                  `<button class="btn btn-outline btn-sm" onclick="toggleRule(${r.id}, ${!r.is_active})">${r.is_active ? 'Turn off' : 'Turn on'}</button>`}
+            </td></tr>`).join('')}</tbody></table></div>`;
+}
+
+async function ruleCall(method, path, body, done) {
+    const r = await api(method, path, body);
+    if (!r.ok) { flash('msg', errorText(r), false); return; }
+    flash('msg', done, true); load();
+}
+function saveRule(id) { ruleCall('PUT', '/api/v1/pricing/product-rules/' + id, {min_wholesale_qty: +v(`r${id}-qty`)}, 'Rule saved.'); }
+function toggleRule(id, on) { ruleCall('PUT', '/api/v1/pricing/product-rules/' + id, {is_active: on}, 'Rule updated.'); }
+function addRule() {
+    ruleCall('POST', '/api/v1/pricing/product-rules', {
+        species: v('nr-species') || '*', product_form: v('nr-form') || '*', min_wholesale_qty: +v('nr-qty')
+    }, 'Rule added.');
+}
+
+function renderLanes() {
+    document.getElementById('lanes').innerHTML = SETTINGS.lanes.map(l => `
+        <div style="border:1px solid var(--border);border-radius:8px;padding:14px;margin-bottom:12px">
+            <strong>${esc(l.label)}</strong> <span style="color:var(--text-light);font-size:12px">(${esc(l.code)})</span>
+            <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;align-items:flex-end">
+                ${field('l'+l.id+'-cost','Standard cost per kg',l.standard_cost_per_kg,'0.25','KES')}
+                ${field('l'+l.id+'-load','Based on a load of',l.basis_load_kg,'1','kg')}
+                <button class="btn btn-primary btn-sm" onclick="saveLane(${l.id})">Save</button>
+            </div>
+        </div>`).join('');
+}
+function saveLane(id) {
+    ruleCall('PUT', '/api/v1/pricing/lanes/' + id,
+        {standard_cost_per_kg: +v(`l${id}-cost`), basis_load_kg: v(`l${id}-load`) === '' ? null : +v(`l${id}-load`)},
+        'Lane cost saved.');
+}
+
+load();
+</script>
+</body>
+</html>

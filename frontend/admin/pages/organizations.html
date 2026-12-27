@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Organizations — MarineCatch Admin</title>
+    <link rel="stylesheet" href="/admin/static/css/admin.css">
+</head>
+<body>
+<div class="layout">
+    <div class="sidebar-overlay" onclick="toggleSidebar()"></div>
+    <aside class="sidebar">
+        <div class="sidebar-header">
+            <div class="sidebar-logo"><img src="/landing/assets/marinecatch%20logo-01.svg" alt="MarineCatch" style="height:24px; vertical-align:middle; margin-right:6px;"> MarineCatch</div>
+            <div class="sidebar-subtitle">Admin Operations Panel</div>
+        </div>
+        <nav class="sidebar-nav">
+            <div class="nav-section">Operations</div>
+            <a href="/admin/pages/dashboard.html" class="nav-item"><span class="icon">📊</span> Dashboard</a>
+            <a href="/admin/pages/orders.html" class="nav-item"><span class="icon">📦</span> Orders</a>
+            <a href="/admin/pages/inventory.html" class="nav-item"><span class="icon">🐟</span> Inventory</a>
+            <div class="nav-section">Finance</div>
+            <a href="/admin/pages/payments.html" class="nav-item"><span class="icon">💳</span> Payments</a>
+            <a href="/admin/pages/payouts.html" class="nav-item"><span class="icon">💚</span> Fisher Payouts</a>
+            <a href="/admin/pages/settlement.html" class="nav-item active"><span class="icon">🏦</span> Settlement</a>
+            <div class="nav-section">Pricing</div>
+            <a href="/admin/pages/pricing.html" class="nav-item"><span class="icon">🏷️</span> Pricing Settings</a>
+            <a href="/admin/pages/organizations.html" class="nav-item active"><span class="icon">🏢</span> Organizations</a>
+            <div class="nav-section">Growth</div>
+            <a href="/admin/pages/sales.html" class="nav-item"><span class="icon">📈</span> Sales & CRM</a>
+            <a href="/admin/pages/newsletter.html" class="nav-item"><span class="icon">📰</span> Blue Economy Intel</a>
+            <a href="/admin/pages/whatsapp-inbox.html" class="nav-item"><span class="icon">💬</span> WhatsApp Inbox</a>
+            <div class="nav-section">Network</div>
+            <a href="/admin/pages/users.html" class="nav-item"><span class="icon">👥</span> Users</a>
+            <a href="/admin/pages/compliance.html" class="nav-item"><span class="icon">✅</span> Compliance</a>
+            <a href="/admin/pages/logistics.html" class="nav-item"><span class="icon">🚚</span> Logistics</a>
+            <a href="/admin/pages/logistics-network.html" class="nav-item"><span class="icon">🧊</span> Logistics Network</a>
+            <a href="/admin/pages/intelligence.html" class="nav-item"><span class="icon">🌍</span> Intelligence</a>
+            <div class="nav-section">Account</div>
+            <a href="#" class="nav-item" onclick="clearToken()"><span class="icon">🚪</span> Sign Out</a>
+        </nav>
+    </aside>
+
+    <main class="main">
+        <div class="topbar">
+            <button class="mobile-menu-btn" onclick="toggleSidebar()">☰</button>
+            <div>
+                <div class="page-title">Organizations</div>
+                <div class="page-subtitle">Buyer businesses and wholesale approval</div>
+            </div>
+            <div class="topbar-right">
+                <span class="admin-badge">👤 <span id="admin-name">Admin</span></span>
+                <button class="btn btn-outline btn-sm" onclick="openProfileModal()">My Account</button>
+            </div>
+        </div>
+
+        <div id="msg" class="alert" style="display:none"></div>
+
+        <div style="display:flex;gap:4px;background:white;padding:4px;border-radius:8px;margin-bottom:20px;border:1px solid var(--border);">
+            <button class="btn btn-primary btn-sm" id="tab-btn-queue" onclick="showTab('queue')">⏳ Wholesale queue</button>
+            <button class="btn btn-outline btn-sm" id="tab-btn-all" onclick="showTab('all')">🏢 All organizations</button>
+            <button class="btn btn-outline btn-sm" id="tab-btn-new" onclick="showTab('new')">➕ New organization</button>
+        </div>
+
+        <div id="tab-queue"><div class="card">
+            <div class="card-title">Waiting for wholesale approval</div>
+            <div id="queue-list"><div class="loading"><div class="spinner"></div>Loading...</div></div>
+        </div></div>
+
+        <div id="tab-all" style="display:none"><div class="card">
+            <div class="card-title">All organizations
+                <input id="search" class="form-control" style="width:220px" placeholder="Search by name" oninput="loadAll()">
+            </div>
+            <div id="all-list"></div>
+        </div></div>
+
+        <div id="tab-new" style="display:none"><div class="card">
+            <div class="card-title">New organization</div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px">
+                <div><label class="form-label">Name *</label><input id="n-name" class="form-control"></div>
+                <div><label class="form-label">Type *</label>
+                    <select id="n-type" class="form-control">
+                        <option value="restaurant">Restaurant</option><option value="hotel">Hotel</option>
+                        <option value="wholesaler">Wholesaler / reseller</option><option value="retailer">Retailer</option>
+                        <option value="aggregator">Aggregator</option><option value="processor">Processor</option>
+                        <option value="exporter">Exporter</option><option value="fisher_coop">Fisher cooperative</option>
+                    </select></div>
+                <div><label class="form-label">City</label><input id="n-city" class="form-control"></div>
+                <div><label class="form-label">County</label><input id="n-county" class="form-control"></div>
+                <div><label class="form-label">Address</label><input id="n-address" class="form-control"></div>
+                <div><label class="form-label">Contact name</label><input id="n-cname" class="form-control"></div>
+                <div><label class="form-label">Contact phone</label><input id="n-phone" class="form-control"></div>
+                <div><label class="form-label">Contact email</label><input id="n-email" class="form-control"></div>
+                <div><label class="form-label">KRA PIN</label><input id="n-kra" class="form-control"></div>
+            </div>
+            <button class="btn btn-primary" style="margin-top:14px" onclick="createOrg()">Create organization</button>
+        </div></div>
+
+        <div id="detail" style="display:none"></div>
+    </main>
+</div>
+
+<script src="/admin/static/js/admin.js"></script>
+<script>
+
+if (!requireAuth()) throw new Error('Not authenticated');
+showUser();
+
+// Escape anything that came from the database before putting it in HTML
+function esc(v) {
+    return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+// Call the API and keep the status, so errors can be shown
+async function api(method, path, body) {
+    const res = await fetch(`${API}${path}`, {
+        method,
+        headers: { 'Authorization': `Bearer ${getToken()}`, 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body)
+    });
+    if (res.status === 401) { clearToken(); return { ok: false, data: {} }; }
+    let data = {};
+    try { data = await res.json(); } catch (e) {}
+    return { ok: res.ok, status: res.status, data };
+}
+
+function errorText(r) {
+    const d = r.data && r.data.detail;
+    if (!d) return 'Something went wrong (' + (r.status || 'no response') + ')';
+    return typeof d === 'string' ? d : JSON.stringify(d);
+}
+
+function flash(id, message, ok) {
+    const el = document.getElementById(id);
+    el.className = 'alert ' + (ok ? 'alert-success' : 'alert-danger');
+    el.textContent = message;
+    el.style.display = 'block';
+    if (ok) setTimeout(() => { el.style.display = 'none'; }, 4000);
+}
+
+const STATUS_BADGE = {
+    none: '<span class="badge badge-neutral">Retail only</span>',
+    applied: '<span class="badge badge-warning">Applied</span>',
+    approved: '<span class="badge badge-success">Wholesale</span>',
+    suspended: '<span class="badge badge-danger">Suspended</span>',
+};
+const EVIDENCE_LABELS = {
+    kra_pin: 'KRA PIN', business_permit: 'Business permit', company_registration: 'Company registration',
+    premises_photo: 'Photo of premises', business_till_payment: 'Paid from a business till or account',
+    trade_reference: 'Trade reference', admin_call: 'Admin phone call',
+};
+let ALL_USERS = null;
+let CURRENT = null;
+
+function showTab(tab) {
+    ['queue','all','new'].forEach(t => {
+        document.getElementById('tab-' + t).style.display = t === tab ? 'block' : 'none';
+        document.getElementById('tab-btn-' + t).className = t === tab ? 'btn btn-primary btn-sm' : 'btn btn-outline btn-sm';
+    });
+    if (tab === 'queue') loadQueue();
+    if (tab === 'all') loadAll();
+}
+
+function orgTable(list) {
+    if (!list.length) return '<p style="color:var(--text-light);padding:16px">Nothing here yet.</p>';
+    return `<div class="table-wrap"><table>
+        <thead><tr><th>Organization</th><th>Type</th><th>City</th><th>Wholesale</th><th>Ready?</th><th></th></tr></thead>
+        <tbody>${list.map(o => `<tr>
+            <td><strong>${esc(o.name)}</strong><div style="font-size:11px;color:var(--text-light)">${esc(o.org_code)}</div></td>
+            <td>${esc(o.org_type)}</td><td>${esc(o.city || '—')}</td>
+            <td>${STATUS_BADGE[o.wholesale_status] || esc(o.wholesale_status)}</td>
+            <td>${o.eligible ? '<span class="badge badge-success">Ready</span>'
+                : '<span style="font-size:12px;color:var(--text-light)">Missing: ' + esc(o.missing.join(', ')) + '</span>'}</td>
+            <td><button class="btn btn-outline btn-sm" onclick="openOrg(${o.id})">Open</button></td>
+        </tr>`).join('')}</tbody></table></div>`;
+}
+
+async function loadQueue() {
+    const r = await api('GET', '/api/v1/organizations/wholesale-queue?status=applied');
+    document.getElementById('queue-list').innerHTML = r.ok ? orgTable(r.data.organizations)
+        : '<p style="color:var(--danger)">' + esc(errorText(r)) + '</p>';
+}
+
+async function loadAll() {
+    const q = document.getElementById('search').value.trim();
+    const r = await api('GET', '/api/v1/organizations/' + (q ? '?q=' + encodeURIComponent(q) : ''));
+    document.getElementById('all-list').innerHTML = r.ok ? orgTable(r.data.organizations)
+        : '<p style="color:var(--danger)">' + esc(errorText(r)) + '</p>';
+}
+
+async function createOrg() {
+    const body = {
+        name: v('n-name').trim(), org_type: v('n-type'), city: v('n-city') || null, county: v('n-county') || null,
+        address: v('n-address') || null, primary_contact_name: v('n-cname') || null,
+        primary_contact_phone: v('n-phone') || null, primary_contact_email: v('n-email') || null,
+        kra_pin: v('n-kra') || null,
+    };
+    if (!body.name) { flash('msg', 'Enter the organization name.', false); return; }
+    const r = await api('POST', '/api/v1/organizations/', body);
+    if (!r.ok) { flash('msg', errorText(r), false); return; }
+    flash('msg', 'Organization created.', true);
+    renderDetail(r.data);
+    ['n-name','n-city','n-county','n-address','n-cname','n-phone','n-email','n-kra'].forEach(i => document.getElementById(i).value = '');
+}
+
+const v = id => document.getElementById(id).value;
+
+async function openOrg(id) {
+    const r = await api('GET', '/api/v1/organizations/' + id);
+    if (!r.ok) { flash('msg', errorText(r), false); return; }
+    renderDetail(r.data);
+}
+
+function renderDetail(o) {
+    CURRENT = o;
+    const box = document.getElementById('detail');
+    box.style.display = 'block';
+    const check = o.checklist.map(c => `<li style="margin-bottom:4px">${c.ok ? '✅' : '❌'} <strong>${esc(c.item)}</strong>
+        <span style="color:var(--text-light);font-size:12px"> — ${esc(c.detail)}</span></li>`).join('');
+    const ev = o.evidence.length ? `<div class="table-wrap"><table>
+        <thead><tr><th>Type</th><th>Reference</th><th>Notes</th><th>Status</th><th></th></tr></thead><tbody>
+        ${o.evidence.map(e => `<tr>
+            <td>${esc(EVIDENCE_LABELS[e.evidence_type] || e.evidence_type)}</td>
+            <td>${esc(e.evidence_ref || '—')}</td><td>${esc(e.notes || '—')}</td>
+            <td>${e.status === 'accepted' ? '<span class="badge badge-success">Accepted</span>'
+                : e.status === 'rejected' ? '<span class="badge badge-danger">Rejected</span>'
+                : '<span class="badge badge-warning">Pending</span>'}</td>
+            <td style="white-space:nowrap">${e.status === 'pending' ? `
+                <button class="btn btn-primary btn-sm" onclick="reviewEvidence(${e.id}, 'accepted')">Accept</button>
+                <button class="btn btn-outline btn-sm" onclick="reviewEvidence(${e.id}, 'rejected')">Reject</button>` : ''}</td>
+        </tr>`).join('')}</tbody></table></div>` : '<p style="color:var(--text-light)">No evidence yet.</p>';
+    const users = o.users.length ? o.users.map(u => `<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)">
+        <span>${esc(u.name)} <span style="color:var(--text-light);font-size:12px">${esc(u.phone || '')} ${esc(u.email || '')}</span></span>
+        <button class="btn btn-outline btn-sm" onclick="unlinkUser(${u.id})">Remove</button></div>`).join('')
+        : '<p style="color:var(--text-light)">No users linked yet. Link the people who will place orders for this business.</p>';
+
+    box.innerHTML = `<div class="card">
+        <div class="card-title">${esc(o.name)} <span>${STATUS_BADGE[o.wholesale_status] || ''}</span></div>
+        <div style="font-size:13px;color:var(--text-light);margin-bottom:14px">
+            ${esc(o.org_code)} · ${esc(o.org_type)} · ${esc(o.city || 'no city')}${o.county ? ', ' + esc(o.county) : ''}
+            ${o.contact_phone ? ' · ' + esc(o.contact_phone) : ''} ${o.contact_email ? ' · ' + esc(o.contact_email) : ''}
+        </div>
+
+        <h4 style="margin:10px 0">Wholesale checklist</h4>
+        <ul style="list-style:none;padding:0;margin-bottom:14px">${check}</ul>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px">
+            <button class="btn btn-primary" onclick="approve(false)">Approve for wholesale</button>
+            <button class="btn btn-outline" onclick="approve(true)">Approve with gaps…</button>
+            <button class="btn btn-outline" onclick="suspend()">Suspend wholesale</button>
+            <button class="btn btn-outline" onclick="applyFor()">Mark as applied</button>
+            <button class="btn btn-outline" onclick="document.getElementById('detail').style.display='none'">Close</button>
+        </div>
+
+        <h4 style="margin:10px 0">Evidence</h4>${ev}
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:flex-end">
+            <div><label class="form-label">Add evidence</label>
+                <select id="e-type" class="form-control">${Object.entries(EVIDENCE_LABELS).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></div>
+            <div><label class="form-label">Reference</label><input id="e-ref" class="form-control" placeholder="PIN, permit no., photo link, call date"></div>
+            <div><label class="form-label">Notes</label><input id="e-notes" class="form-control"></div>
+            <label style="font-size:13px"><input type="checkbox" id="e-accept" checked> Accept now</label>
+            <button class="btn btn-primary btn-sm" onclick="addEvidence()">Add</button>
+        </div>
+
+        <h4 style="margin:24px 0 8px">Users in this organization</h4>${users}
+        <div style="display:flex;gap:8px;margin-top:12px;align-items:flex-end">
+            <div><label class="form-label">Link a user</label><select id="link-user" class="form-control" style="min-width:260px"><option>Loading users…</option></select></div>
+            <button class="btn btn-primary btn-sm" onclick="linkUser()">Link</button>
+        </div>
+        ${o.notes ? `<h4 style="margin:24px 0 8px">History</h4><pre style="white-space:pre-wrap;font-size:12px;color:var(--text-light)">${esc(o.notes)}</pre>` : ''}
+    </div>`;
+    fillUsers(o);
+    box.scrollIntoView({behavior: 'smooth'});
+}
+
+async function fillUsers(o) {
+    if (!ALL_USERS) {
+        const r = await api('GET', '/api/v1/users/');
+        ALL_USERS = r.ok && Array.isArray(r.data) ? r.data : [];
+    }
+    const taken = new Set(o.users.map(u => u.id));
+    const options = ALL_USERS.filter(u => !taken.has(u.id) && u.role === 'buyer')
+        .map(u => `<option value="${u.id}">${esc(u.name)} — ${esc(u.phone || u.email)}</option>`).join('');
+    const sel = document.getElementById('link-user');
+    if (sel) sel.innerHTML = options || '<option value="">No buyer accounts available</option>';
+}
+
+async function act(method, path, body, done) {
+    const r = await api(method, path, body);
+    if (!r.ok) { flash('msg', errorText(r), false); return false; }
+    flash('msg', done, true);
+    renderDetail(r.data);
+    loadQueue(); loadAll();
+    return true;
+}
+
+const base = () => '/api/v1/organizations/' + CURRENT.id;
+
+function approve(force) {
+    if (!force) return act('POST', base() + '/wholesale/approve', {}, 'Approved for wholesale.');
+    const reason = prompt('Approve even though the checklist has gaps. Why? (this is written on the organization)');
+    if (reason && reason.trim()) act('POST', base() + '/wholesale/approve', {force: true, reason: reason.trim()}, 'Approved with gaps. Reason recorded.');
+}
+function suspend() {
+    const reason = prompt('Suspend wholesale prices for this organization. Why?');
+    if (reason && reason.trim()) act('POST', base() + '/wholesale/suspend', {reason: reason.trim()}, 'Wholesale suspended. They now see retail prices.');
+}
+function applyFor() { act('POST', base() + '/wholesale/apply', undefined, 'Marked as applied.'); }
+function addEvidence() {
+    act('POST', base() + '/evidence', {
+        evidence_type: v('e-type'), evidence_ref: v('e-ref') || null, notes: v('e-notes') || null,
+        accept_now: document.getElementById('e-accept').checked
+    }, 'Evidence added.');
+}
+async function reviewEvidence(id, decision) {
+    const r = await api('POST', '/api/v1/organizations/evidence/' + id + '/review', {decision});
+    if (!r.ok) { flash('msg', errorText(r), false); return; }
+    openOrg(CURRENT.id);
+}
+function linkUser() {
+    const id = +v('link-user');
+    if (!id) return;
+    act('POST', base() + '/users', {user_id: id}, 'User linked.');
+}
+function unlinkUser(id) { act('DELETE', base() + '/users/' + id, undefined, 'User removed.'); }
+
+loadQueue();
+</script>
+</body>
+</html>
