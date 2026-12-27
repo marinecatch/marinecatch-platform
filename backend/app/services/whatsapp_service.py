@@ -25,6 +25,7 @@ from unittest import result
 
 import httpx
 from app.config import settings
+from app.services.whatsapp_security import extract_referral
 
 
 # ── BASE URL ──────────────────────────────────────────────────────
@@ -43,8 +44,14 @@ def get_headers() -> dict:
         "Content-Type":  "application/json",
     }
 
-def log_whatsapp_message(phone, direction, text=None, button_id=None):
-    """Record a WhatsApp message for the admin inbox. Never raises."""
+def log_whatsapp_message(phone, direction, text=None, button_id=None,
+                         wa_message_id=None, referral=None):
+    """
+    Record a WhatsApp message for the admin inbox. Never raises.
+
+    Returns "duplicate" when this inbound message id was already recorded
+    (Meta retried the delivery), otherwise "ok" or "error".
+    """
     try:
         from app.database.connection import SessionLocal
         from app.models.whatsapp_message import WhatsAppMessage
@@ -56,6 +63,9 @@ def log_whatsapp_message(phone, direction, text=None, button_id=None):
 
         db = SessionLocal()
         try:
+            if wa_message_id and db.query(WhatsAppMessage.id).filter(
+                    WhatsAppMessage.wa_message_id == wa_message_id).first():
+                return "duplicate"
             user = db.query(User).filter(
                 User.phone.contains(clean[-9:])
             ).first()
@@ -69,12 +79,23 @@ def log_whatsapp_message(phone, direction, text=None, button_id=None):
                 button_id=button_id or None,
                 sender_name=user.name if user else None,
                 user_role=role or "unknown",
+                wa_message_id=wa_message_id,
+                **(referral or {}),
             ))
             db.commit()
+            return "ok"
+        except Exception as e:
+            db.rollback()
+            # A parallel retry won the race on the unique message id
+            if wa_message_id and db.query(WhatsAppMessage.id).filter(
+                    WhatsAppMessage.wa_message_id == wa_message_id).first():
+                return "duplicate"
+            raise
         finally:
             db.close()
     except Exception as e:
         print(f"WhatsApp log failed: {e}")
+        return "error"
 
 # ── SEND TEXT MESSAGE ─────────────────────────────────────────────
 
@@ -376,6 +397,7 @@ def parse_incoming_message(webhook_data: dict) -> dict:
             "text":       None,
             "button_id":  None,
             "list_id":    None,
+            "referral":   extract_referral(msg),
         }
 
         if msg_type == "text":

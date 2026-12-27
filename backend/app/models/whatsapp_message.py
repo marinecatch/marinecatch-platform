@@ -31,5 +31,15 @@ class WhatsAppMessage(Base):
     user_role    = Column(String(20), nullable=True)
     # fisher, buyer, unknown — at time of message
 
+    # Meta's own id for an inbound message; lets us ignore a retried delivery
+    wa_message_id = Column(String(100), nullable=True, unique=True)
+
+    # Advert details, filled on the first message of a click-to-WhatsApp chat
+    ad_source_id   = Column(String(100), nullable=True, index=True)
+    ad_source_type = Column(String(20),  nullable=True)
+    ad_source_url  = Column(String(500), nullable=True)
+    ad_headline    = Column(String(300), nullable=True)
+    ctwa_clid      = Column(String(300), nullable=True)
+
     created_at   = Column(DateTime(timezone=True),
                           default=lambda: datetime.now(timezone.utc), index=True)

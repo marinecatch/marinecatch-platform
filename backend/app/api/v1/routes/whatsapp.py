@@ -117,8 +117,23 @@ async def handle_incoming(
     request: Request,
     db: Session = Depends(get_db),
 ):
+    # Read the raw body once: the signature is computed over exactly these bytes.
+    raw = await request.body()
+
+    # Only Meta may post here. Enforced as soon as WHATSAPP_APP_SECRET is set;
+    # until then calls are accepted (and a warning is printed) so deploying
+    # this change cannot cut off the live webhook.
+    from app.services.whatsapp_security import verify_signature
+    if settings.WHATSAPP_APP_SECRET:
+        if not verify_signature(raw, request.headers.get("X-Hub-Signature-256"),
+                                settings.WHATSAPP_APP_SECRET):
+            raise HTTPException(status_code=403, detail="Invalid signature")
+    else:
+        print("WARNING: WHATSAPP_APP_SECRET is not set; webhook signatures are not checked")
+
     try:
-        body = await request.json()
+        import json as _json
+        body = _json.loads(raw)
     except Exception:
         return {"status": "ok"}
 
@@ -131,6 +146,17 @@ async def handle_incoming(
     text       = (msg.get("text") or "").lower().strip()
     button_id  = msg.get("button_id", "")
 
+
+    # Record the message first. Meta retries a delivery it thinks failed, and a
+    # retried message must not place a second order.
+    from app.services.whatsapp_service import log_whatsapp_message
+    status = log_whatsapp_message(
+        from_phone, "inbound", text, button_id,
+        wa_message_id=msg.get("msg_id") or None,
+        referral=msg.get("referral") or None,
+    )
+    if status == "duplicate":
+        return {"status": "ok"}
 
     try:
         await route_incoming_message(
@@ -173,7 +199,7 @@ async def route_incoming_message(
     ).first()
 
     user_role = user.role if user else "unknown"
-    log_whatsapp_message(from_phone, "inbound", text, button_id)
+    # The inbound message is already logged by the webhook handler.
 
     # ── ROUTE BY ROLE ─────────────────────────────────────────
     if user_role == "fisher":

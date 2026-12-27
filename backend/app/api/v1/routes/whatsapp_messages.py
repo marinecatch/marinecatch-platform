@@ -72,8 +72,50 @@ def get_conversation(
                 "direction":    m.direction,
                 "message_text": m.message_text,
                 "button_id":    m.button_id,
+                "ad_source_id": m.ad_source_id,
+                "ad_headline":  m.ad_headline,
                 "created_at":   m.created_at,
             } for m in messages
+        ]
+    }
+
+
+@router.get("/ads")
+def chats_by_advert(
+    current_user = Depends(get_current_user),
+    db: Session  = Depends(get_db)
+):
+    """
+    Chats that started from a click-to-WhatsApp advert, grouped by advert.
+    Counts people (distinct phone numbers), not messages. Meta only sends the
+    advert details on the first message of such a chat.
+    """
+    if current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Admin only")
+
+    rows = db.query(
+        WhatsAppMessage.ad_source_id,
+        func.max(WhatsAppMessage.ad_headline).label("headline"),
+        func.max(WhatsAppMessage.ad_source_type).label("source_type"),
+        func.count(func.distinct(WhatsAppMessage.phone_number)).label("people"),
+        func.min(WhatsAppMessage.created_at).label("first_chat"),
+        func.max(WhatsAppMessage.created_at).label("last_chat"),
+    ).filter(
+        WhatsAppMessage.ad_source_id.isnot(None)
+    ).group_by(WhatsAppMessage.ad_source_id).order_by(
+        func.count(func.distinct(WhatsAppMessage.phone_number)).desc()
+    ).all()
+
+    return {
+        "ads": [
+            {
+                "ad_source_id": r.ad_source_id,
+                "headline":     r.headline,
+                "source_type":  r.source_type,
+                "people":       r.people,
+                "first_chat":   r.first_chat,
+                "last_chat":    r.last_chat,
+            } for r in rows
         ]
     }
 

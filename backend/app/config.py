@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     WHATSAPP_TOKEN:            str = ""
     WHATSAPP_PHONE_NUMBER_ID:  str = ""
     WHATSAPP_VERIFY_TOKEN:     str = "marinecatch_verify_2026"
+    # Meta app secret: when set, webhook calls without a valid signature are refused
+    WHATSAPP_APP_SECRET:       str = ""
     WHATSAPP_API_VERSION:      str = "v19.0"
     # Anthropic AI
     ANTHROPIC_API_KEY: str = ""
