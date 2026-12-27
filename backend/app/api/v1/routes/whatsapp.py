@@ -509,6 +509,7 @@ async def route_buyer_message(
     from app.models.order import Order
     from app.models.user import User
     from app.models.inventory_lot import InventoryLot
+    from app.services import whatsapp_pricing, pricing_service
 
     # ── MAIN MENU ─────────────────────────────────────────────
     if text in ["hi", "hello", "habari", "menu", "start", "help"]:
@@ -538,7 +539,7 @@ async def route_buyer_message(
         for lot in lots:
             lines.append(
                 f"• *{lot.species.title()}* — {lot.available_kg}kg\n"
-                f"  KES {lot.selling_price_per_kg}/kg | {lot.landing_site.title()}\n"
+                f"  {whatsapp_pricing.price_line(db, user, lot)} | {lot.landing_site.title()}\n"
                 f"  Lot: {lot.lot_number}"
             )
         lines.append(
@@ -566,7 +567,7 @@ async def route_buyer_message(
         lines = [f"*{text.title()} Available* 🐟\n"]
         for lot in lots:
             lines.append(
-                f"• {lot.available_kg}kg @ KES {lot.selling_price_per_kg}/kg\n"
+                f"• {lot.available_kg}kg @ {whatsapp_pricing.price_line(db, user, lot)}\n"
                 f"  Grade: {lot.grade} | {lot.condition.title()}\n"
                 f"  Location: {lot.landing_site.title()}\n"
                 f"  Lot: {lot.lot_number}"
@@ -630,7 +631,6 @@ async def route_buyer_message(
                 return
 
             lot       = lots[0]
-            total_kes = quantity * lot.selling_price_per_kg
 
             if quantity > lot.available_kg:
                 await send_text(from_phone,
@@ -646,11 +646,21 @@ async def route_buyer_message(
             ).first()
 
             if not buyer:
+                # Same total the website would quote (fees included) when the
+                # new pricing rule is on; the plain fish value otherwise.
+                if pricing_service.is_new_model():
+                    try:
+                        q = pricing_service.build_quote(db, lot, float(quantity), None)
+                        price_text = whatsapp_pricing.order_summary(q)
+                    except Exception:
+                        price_text = f"• Total: KES {quantity * lot.selling_price_per_kg:,.0f}\n"
+                else:
+                    price_text = f"• Total: KES {quantity * lot.selling_price_per_kg:,.0f}\n"
                 await send_text(from_phone,
                     "📋 *Order Request Received*\n\n"
                     f"• Species: {species.title()}\n"
                     f"• Quantity: {quantity}kg\n"
-                    f"• Total: KES {total_kes:,.0f}\n\n"
+                    f"{price_text}\n"
                     "You're not yet a registered MarineCatch buyer.\n"
                     "Our team will contact you within 30 minutes to\n"
                     "complete your order and registration.\n\n"
@@ -671,19 +681,42 @@ async def route_buyer_message(
                     notes=            "Order placed via WhatsApp",
                 )
 
+                # The price and total come from the order itself, so a
+                # wholesale buyer sees the wholesale price they were charged.
+                hint = ""
+                if pricing_service.is_new_model() and getattr(order, "price_tier", None) != "wholesale":
+                    try:
+                        hint = whatsapp_pricing.wholesale_hint(
+                            pricing_service.build_quote(db, lot, float(quantity), buyer.id))
+                    except Exception:
+                        hint = ""
                 await send_text(from_phone,
                     f"✅ *Order Confirmed!*\n\n"
                     f"• Order #{order.id}\n"
                     f"• Species: {species.title()}\n"
                     f"• Quantity: {quantity}kg\n"
-                    f"• Price: KES {lot.selling_price_per_kg}/kg\n"
-                    f"• Total: KES {order.total_kes:,.0f}\n"
+                    f"{whatsapp_pricing.confirmation(order, hint)}"
                     f"• Location: {lot.landing_site.title()}\n\n"
                     f"Status: Pending Payment\n"
                     f"Our team will contact you to arrange payment\n"
                     f"and delivery.\n\n"
                     f"Ref: {lot.lot_number}\n"
                     f"MarineCatch Africa 🐟")
+            except HTTPException as e:
+                # A clear reason the buyer can act on (for example the stock
+                # changed) is worth more than the generic apology.
+                db.rollback()
+                if e.status_code < 500 and isinstance(e.detail, str):
+                    await send_text(from_phone,
+                        f"Sorry, we couldn't place that order: {e.detail}\n\n"
+                        "Type FISH to see what's available.")
+                else:
+                    await send_text(from_phone,
+                        "Sorry, we couldn't complete your order right now.\n"
+                        "Our team will contact you shortly.\n\n"
+                        f"Ref: {lot.lot_number}\n"
+                        "Call: +254798169857\n"
+                        "MarineCatch Africa 🐟")
             except Exception as e:
                 await send_text(from_phone,
                     "Sorry, we couldn't complete your order right now.\n"
@@ -719,7 +752,7 @@ async def route_buyer_message(
                 lot = lots[0]
                 await send_text(from_phone,
                     f"💰 *{species.title()} Price*\n\n"
-                    f"• Price: KES {lot.selling_price_per_kg}/kg\n"
+                    f"• Price: {whatsapp_pricing.price_line(db, user, lot)}\n"
                     f"• Available: {lot.available_kg}kg\n"
                     f"• Location: {lot.landing_site.title()}\n\n"
                     f"To order: *ORDER {species} 20*")
