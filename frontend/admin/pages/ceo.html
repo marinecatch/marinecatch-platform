@@ -181,6 +181,19 @@
             <div id="cluster-leaderboard"><div class="loading"><div class="spinner"></div>Loading...</div></div>
         </div>
 
+            <!-- ADOPTION -->
+        <div class="card">
+            <div class="card-title">
+                📈 Adoption
+                <select id="adoption-days" class="form-control" style="width:auto; display:inline-block; font-size:12px; padding:4px 8px;" onchange="loadAdoption()">
+                    <option value="30">Last 30 days</option>
+                    <option value="90">Last 90 days</option>
+                    <option value="365">Last 12 months</option>
+                </select>
+            </div>
+            <div id="adoption-body"><div class="loading"><div class="spinner"></div>Loading...</div></div>
+        </div>
+
     </main>
 </div>
 
@@ -209,7 +222,62 @@ fetch('/api/v1/users/me', { headers: { 'Authorization': `Bearer ${getToken()}` }
 
 function fmtKES(v) { return formatKES(v || 0); }
 
+function adEsc(v) {
+    if (v === null || v === undefined || v === '') return '—';
+    return String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+async function loadAdoption() {
+    const box = document.getElementById('adoption-body');
+    if (!box) return;
+    try {
+        const days = document.getElementById('adoption-days').value || 30;
+        const a = await apiGet('/api/v1/analytics/adoption?days=' + days);
+        if (!a) { box.innerHTML = '<p style="color:#718096;">Adoption data unavailable.</p>'; return; }
+        const s = a.suppliers, b = a.buyers, t = a.transactions, r = a.repeat_orders, g = a.geography;
+        const stat = (label, value, sub) => `
+            <div class="stat-card">
+                <div class="stat-label">${label}</div>
+                <div class="stat-value">${value}</div>
+                ${sub ? `<div class="stat-sub">${sub}</div>` : ''}
+            </div>`;
+        const roles = Object.entries(s.by_role || {}).map(([k, v]) => `${adEsc(k)} ${v}`).join(' · ');
+        const table = (head, rows) => rows.length
+            ? `<div class="table-wrap"><table><thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`
+            : '<p style="color:#718096;padding:8px 0;">No data yet.</p>';
+        const h4 = 'font-size:13px; font-weight:700; margin:18px 0 6px;';
+
+        box.innerHTML = `
+          <div class="stats-grid" style="margin-bottom:0;">
+            ${stat('Suppliers onboarded', s.onboarded_total, roles)}
+            ${stat('Active suppliers', s.active_in_window, `${s.active_rate_pct}% of onboarded · last ${a.window_days} days`)}
+            ${stat('Buyers registered', b.registered_total, `${b.ever_ordered} have ordered · ${b.active_in_window} active in window`)}
+            ${stat('Orders (all time)', t.orders_total, `${(t.kg_total || 0).toLocaleString()} kg · ${fmtKES(t.gmv_kes_total)}`)}
+            ${stat('Orders in window', t.orders_in_window, `${(t.kg_in_window || 0).toLocaleString()} kg · ${fmtKES(t.gmv_kes_in_window)}`)}
+            ${stat('Repeat buyers', r.repeat_buyers, `${r.repeat_rate_pct}% of buyers who ordered · ${r.orders_from_repeat_buyers} orders`)}
+            ${stat('Landing sites active', g.landing_sites_active, 'with at least one lot')}
+          </div>
+
+          <div style="${h4}">Geographic coverage — landing sites</div>
+          ${table(['Landing site', 'Lots', 'Kg listed', 'Suppliers'],
+              (g.landing_sites || []).map(x => `<tr><td>${adEsc(x.site)}</td><td>${x.lots}</td><td>${(x.kg || 0).toLocaleString()}</td><td>${x.suppliers}</td></tr>`))}
+
+          <div style="${h4}">Monthly transaction volume</div>
+          ${table(['Month', 'Orders', 'Kg', 'GMV'],
+              (t.by_month || []).slice(-12).map(x => `<tr><td>${adEsc(x.month)}</td><td>${x.orders}</td><td>${(x.kg || 0).toLocaleString()}</td><td>${fmtKES(x.gmv_kes)}</td></tr>`))}
+
+          <div style="${h4}">Supplier onboarding trend</div>
+          ${table(['Month', 'New suppliers', 'Cumulative'],
+              (s.onboarding_trend || []).slice(-12).map(x => `<tr><td>${adEsc(x.month)}</td><td>${x.new}</td><td>${x.cumulative}</td></tr>`))}
+
+          <p style="font-size:11px; color:#a0aec0; margin-top:10px;">${adEsc(s.note)} ${adEsc(t.note)}</p>`;
+    } catch (e) {
+        box.innerHTML = '<p style="color:#718096;">Could not load adoption data.</p>';
+    }
+}
+
 async function loadCEO() {
+    loadAdoption();  // independent of the rest; handles its own errors
     // Executive summary — GMV, revenue, top buyers/fishers, species/regional mix
     const summary = await apiGet('/api/v1/analytics/executive-summary');
     if (summary) {

@@ -496,3 +496,14 @@ def marketplace_liquidity(
         "liquidity_index":          liquidity_index,
         "liquidity_index_note":     "Composite of sell-through rate (35%), speed to sale (30%), order completion (20%), repeat buyers (15%). Weights are a starting heuristic — adjust as real data accumulates.",
     }
+
+@router.get("/adoption")
+def adoption_metrics(days: int = Query(30, ge=1, le=365),
+                     db: Session = Depends(get_db),
+                     current_user: User = Depends(get_current_user)):
+    """Adoption metrics for the CEO/admin: suppliers, buyers, volumes, repeat orders, coverage."""
+    is_admin = "admin" in str(getattr(current_user, "role", "")).lower()
+    if not (is_admin or getattr(current_user, "is_ceo", False)):
+        raise HTTPException(403, "Admin or CEO access only")
+    from app.services.adoption_service import build_adoption_metrics
+    return build_adoption_metrics(db, days)

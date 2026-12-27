@@ -94,6 +94,7 @@
                 </select>
                 <button class="btn btn-outline btn-sm" onclick="loadInventory()">🔄 Refresh</button>
                 <button class="btn btn-primary btn-sm" onclick="openCreateLot()">➕ Create Lot</button>
+                <button class="btn btn-outline btn-sm" onclick="exportBatchCsv()">⬇ Batch Records CSV</button>
             </div>
         </div>
 
@@ -303,6 +304,16 @@
                 </div>
             </div>
         </div>
+                <!-- BATCH RECORD MODAL -->
+        <div id="batch-record-modal" style="display:none; position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(0,0,0,0.5); z-index:1100; align-items:flex-start; justify-content:center; overflow:auto;">
+            <div style="background:white; border-radius:8px; padding:24px; width:760px; max-width:95%; margin:30px 0;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                    <h3 id="br-title" style="margin:0;">Batch Record</h3>
+                    <button class="btn btn-outline btn-sm" onclick="closeBatchRecord()">Close</button>
+                </div>
+                <div id="br-body" style="font-size:14px;">Loading…</div>
+            </div>
+        </div>
     </main>
 </div>
 
@@ -507,6 +518,10 @@ async function loadInventory() {
                             Record Processing
                         </button>
                         <button class="btn btn-outline btn-sm"
+                            onclick="openBatchRecord(${l.id}, '${l.lot_number}')">
+                            Batch Record
+                        </button>
+                        <button class="btn btn-outline btn-sm"
                             onclick='openLotManage(${JSON.stringify(l).replace(/'/g, "&#39;")})'>
                             Manage
                         </button>
@@ -634,6 +649,185 @@ function openLotManage(lot) {
 
     document.getElementById('manage-actions').innerHTML = buttons.join('');
     document.getElementById('lot-manage-modal').style.display = 'flex';
+}
+
+// ── BATCH RECORD (traceability + stock health) ──────────────────
+let brCurrentLotId = null;
+
+function brEsc(v) {
+    if (v === null || v === undefined || v === '') return '—';
+    return String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function brFmtDate(v) {
+    if (!v) return '—';
+    const d = new Date(v);
+    return isNaN(d) ? brEsc(v) : d.toLocaleString('en-KE', { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+function closeBatchRecord() {
+    document.getElementById('batch-record-modal').style.display = 'none';
+    brCurrentLotId = null;
+}
+
+async function openBatchRecord(lotId, lotNumber) {
+    brCurrentLotId = lotId;
+    document.getElementById('br-title').textContent = 'Batch Record — ' + lotNumber;
+    document.getElementById('br-body').textContent = 'Loading…';
+    document.getElementById('batch-record-modal').style.display = 'flex';
+    await loadBatchRecord();
+}
+
+async function loadBatchRecord() {
+    const body = document.getElementById('br-body');
+    try {
+        const res = await fetch(`/api/v1/traceability/lots/${brCurrentLotId}/batch-record`, {
+            headers: { 'Authorization': `Bearer ${getToken()}` }
+        });
+        const r = await res.json();
+        if (!res.ok) { body.innerHTML = `<div style="color:#e53e3e;">${brEsc(r.detail || 'Could not load batch record')}</div>`; return; }
+        body.innerHTML = renderBatchRecord(r);
+    } catch (e) {
+        body.innerHTML = '<div style="color:#e53e3e;">Network error loading batch record.</div>';
+    }
+}
+
+function brRow(label, value) {
+    return `<tr><td style="padding:4px 12px 4px 0; color:#718096; white-space:nowrap; vertical-align:top;">${label}</td><td style="padding:4px 0;">${value}</td></tr>`;
+}
+
+function renderBatchRecord(r) {
+    const t = r.traceability, s = r.stock_health, q = t.quantity, h = t.handling;
+    const comp = r.completeness;
+    const sec = 'font-size:13px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; color:#2d3748; margin:18px 0 6px; padding-bottom:4px; border-bottom:1px solid #e2e8f0;';
+    const missing = comp.missing.length
+        ? `Missing: ${comp.missing.map(brEsc).join(', ')}`
+        : 'All traceability fields captured';
+
+    const tx = t.transactions.length
+        ? `<table style="width:100%; border-collapse:collapse; font-size:13px;">
+            <tr style="text-align:left; color:#718096;"><th>Buyer</th><th>Kg</th><th>Total (KES)</th><th>Status</th><th>Date</th></tr>
+            ${t.transactions.map(x => `<tr>
+                <td>${brEsc(x.buyer_name)}</td><td>${brEsc(x.quantity_kg)}</td>
+                <td>${x.total_kes != null ? Number(x.total_kes).toLocaleString() : '—'}</td>
+                <td>${brEsc(x.status)}${x.counted_as_sold ? '' : ' (not counted)'}</td>
+                <td>${brFmtDate(x.sale_date)}</td></tr>`).join('')}
+           </table>`
+        : '<span style="color:#718096;">No orders yet.</span>';
+
+    const i = s.inspection;
+    const yn = v => v === true ? '✓' : (v === false ? '✗' : '—');
+    const insp = i
+        ? `${brEsc(i.status)} · grade ${brEsc(i.grade)} · ${brEsc(i.disposition)}<br>
+           Temp ${brEsc(i.temperature_c)}°C ${yn(i.temperature_ok)} · smell ${yn(i.smell_ok)} · texture ${yn(i.texture_ok)} ·
+           appearance ${yn(i.appearance_ok)} · ice ${yn(i.ice_ratio_ok)} · gills ${yn(i.gills_ok)} · eyes ${yn(i.eyes_ok)}<br>
+           <span style="color:#718096;">By ${brEsc(i.inspector)} on ${brFmtDate(i.inspected_at)}</span>`
+        : '<span style="color:#718096;">No inspection on record.</span>';
+
+    const ts = s.temperature_summary;
+    const tempTable = s.temperature_readings.length
+        ? `<table style="width:100%; border-collapse:collapse; font-size:13px; margin-top:6px;">
+            <tr style="text-align:left; color:#718096;"><th>When</th><th>°C</th><th>Stage</th><th>Where</th><th>By</th><th>Notes</th></tr>
+            ${s.temperature_readings.map(x => `<tr ${x.above_limit ? 'style="background:#fffaf0;"' : ''}>
+                <td>${brFmtDate(x.recorded_at)}</td>
+                <td><strong>${brEsc(x.temperature_c)}</strong>${x.above_limit ? ' ⚠' : ''}</td>
+                <td>${brEsc(x.stage)}</td><td>${brEsc(x.location)}</td>
+                <td>${brEsc(x.recorded_by)}</td><td>${brEsc(x.notes)}</td></tr>`).join('')}
+           </table>`
+        : '<div style="color:#718096; margin-top:6px;">No temperature readings logged yet.</div>';
+
+    return `
+      <div style="background:#f7fafc; padding:10px 12px; border-radius:6px;">
+        <strong>${brEsc(r.batch.batch_number)}</strong>
+        ${r.batch.traceability_code ? ' · ' + brEsc(r.batch.traceability_code) : ''}
+        <span style="float:right;">Completeness <strong>${comp.score_pct}%</strong></span><br>
+        <span style="color:#718096; font-size:12px;">${missing}</span>
+      </div>
+
+      <div style="${sec}">Traceability — where it came from and how it moved</div>
+      <table style="font-size:14px;">
+        ${brRow('Supplier', `${brEsc(t.supplier.name)}${t.supplier.role ? ' (' + brEsc(t.supplier.role) + ')' : ''}${t.supplier.member_id ? ' · ' + brEsc(t.supplier.member_id) : ''}`)}
+        ${brRow('Origin', `${brEsc(t.origin.landing_site)}${t.origin.bmu_reference ? ' · BMU ' + brEsc(t.origin.bmu_reference) : ''}${t.origin.vessel_name ? ' · ' + brEsc(t.origin.vessel_name) : ''}`)}
+        ${brRow('Species', `${brEsc(t.product.species)} · ${brEsc(t.product.product_form)} · grade ${brEsc(t.product.grade)}`)}
+        ${brRow('Quantity', `${brEsc(q.received_kg)} kg received · ${brEsc(q.available_kg)} available · ${brEsc(q.reserved_kg)} reserved · ${brEsc(q.sold_kg)} sold`)}
+        ${brRow('Catch date', `${brEsc(t.dates.catch_date)} <span style="color:#a0aec0;">(declared)</span>`)}
+        ${brRow('Landing date', `${brEsc(t.dates.landing_date)} <span style="color:#a0aec0;">(declared)</span>`)}
+        ${brRow('Received', brFmtDate(t.dates.received_at))}
+        ${brRow('Handling', `${brEsc(h.method)}${h.basis ? ' <span style="color:#a0aec0;">(' + brEsc(h.basis) + ')</span>' : ''}`)}
+        ${brRow('Storage', `${brEsc(h.storage_location)}`)}
+        ${brRow('Stock status', `${brEsc(t.stock.status)} · ${brEsc(t.stock.visibility)} · ${brEsc(t.stock.ownership_type)}`)}
+      </table>
+      <div style="margin-top:10px;"><strong style="font-size:13px;">Transactions</strong></div>
+      ${tx}
+
+      <div style="${sec}">Stock health — handling evidence</div>
+      <div>${insp}</div>
+      <div style="margin-top:10px;">
+        <strong style="font-size:13px;">Temperature log</strong>
+        <span style="color:#718096; font-size:12px;">
+          ${ts.count} reading(s)${ts.count ? ` · min ${ts.min_c}°C · max ${ts.max_c}°C · latest ${ts.latest_c}°C` : ''}
+          · advisory limit ${ts.advisory_limit_c}°C${ts.readings_above_limit ? ` · <span style="color:#c05621;">${ts.readings_above_limit} above limit</span>` : ''}
+        </span>
+      </div>
+      ${tempTable}
+      <div style="font-size:11px; color:#a0aec0; margin-top:4px;">${brEsc(ts.note)}</div>
+
+      <div style="margin-top:14px; padding:12px; background:#f7fafc; border-radius:6px;">
+        <strong style="font-size:13px;">Add temperature reading</strong>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
+          <input type="number" step="0.1" id="br-temp" class="form-control" placeholder="°C" style="width:90px;">
+          <select id="br-stage" class="form-control" style="width:130px;">
+            <option value="landing">Landing</option><option value="storage" selected>Storage</option>
+            <option value="transport">Transport</option><option value="delivery">Delivery</option>
+          </select>
+          <input type="text" id="br-loc" class="form-control" placeholder="Where (optional)" style="flex:1; min-width:140px;">
+          <input type="text" id="br-notes" class="form-control" placeholder="Notes (optional)" style="flex:1; min-width:140px;">
+          <button class="btn btn-primary btn-sm" onclick="submitTemperature()">Save</button>
+        </div>
+        <div id="br-msg" style="font-size:13px; margin-top:8px;"></div>
+      </div>`;
+}
+
+async function submitTemperature() {
+    const msg = document.getElementById('br-msg');
+    const raw = document.getElementById('br-temp').value;
+    if (raw === '' || isNaN(Number(raw))) { msg.style.color = '#e53e3e'; msg.textContent = 'Enter a temperature in °C.'; return; }
+    try {
+        const res = await fetch(`/api/v1/traceability/lots/${brCurrentLotId}/temperature`, {
+            method: 'POST',
+            headers: { 'Authorization': `Bearer ${getToken()}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                temperature_c: Number(raw),
+                stage: document.getElementById('br-stage').value,
+                location: document.getElementById('br-loc').value || null,
+                notes: document.getElementById('br-notes').value || null
+            })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            msg.style.color = '#e53e3e';
+            msg.textContent = typeof data.detail === 'string' ? data.detail : 'Could not save reading (check the value).';
+            return;
+        }
+        await loadBatchRecord();
+        const m2 = document.getElementById('br-msg');
+        if (m2) { m2.style.color = '#276749'; m2.textContent = 'Reading saved.'; }
+    } catch (e) { msg.style.color = '#e53e3e'; msg.textContent = 'Network error.'; }
+}
+
+async function exportBatchCsv() {
+    try {
+        const res = await fetch('/api/v1/traceability/batch-records?format=csv&limit=1000', {
+            headers: { 'Authorization': `Bearer ${getToken()}` }
+        });
+        if (!res.ok) { alert('Export failed (' + res.status + ')'); return; }
+        const blob = await res.blob();
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'marinecatch-batch-records.csv';
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    } catch (e) { alert('Network error during export.'); }
 }
 
 function closeLotManage() {
