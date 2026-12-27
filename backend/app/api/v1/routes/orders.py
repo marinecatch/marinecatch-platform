@@ -184,6 +184,10 @@ class CartItem(BaseModel):
     lot_id: int
     quantity_kg: float
 
+class CartQuote(BaseModel):
+    items: List[CartItem]
+
+
 class CartCheckout(BaseModel):
     items: List[CartItem]
     delivery_address: str
@@ -193,6 +197,43 @@ class CartCheckout(BaseModel):
     # "pay_now"          — STK Push fired immediately at checkout
     # "pay_on_delivery"  — orders created unpaid; admin uses
     #                      Request Payment once order is delivered
+
+@router.post("/cart-quote")
+def cart_quote(
+    payload: CartQuote,
+    current_user = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Price a cart for the signed-in buyer without creating anything.
+    Shows each line's price and tier, and for an approved wholesale buyer
+    how much more is needed for wholesale pricing (basket.shortfall_kes).
+    """
+    from app.services import pricing_service
+    cart_lines = pricing_service.load_cart_lots(db, payload.items)
+    if not pricing_service.is_new_model():
+        raise HTTPException(
+            status_code=400,
+            detail="Cart pricing is not switched on yet (PRICING_FEE_MODEL)")
+    priced = pricing_service.price_cart(db, current_user.id, cart_lines)
+    return {
+        "basket": priced["basket"],
+        "combined_total_kes": priced["combined_total_kes"],
+        "lines": [
+            {
+                "lot_id": ln["lot"].id,
+                "lot_number": ln["lot"].lot_number,
+                "species": ln["lot"].species,
+                "quantity_kg": ln["quantity_kg"],
+                "price_tier": ln["tier"],
+                "price_per_kg": ln["quote"]["price_per_kg"],
+                "total_kes": ln["quote"]["totals"]["total_buyer_pays_kes"],
+                "wholesale": ln["quote"].get("wholesale"),
+            }
+            for ln in priced["lines"]
+        ],
+    }
+
 
 @router.post("/checkout-cart", status_code=201)
 async def checkout_cart(
@@ -213,17 +254,38 @@ async def checkout_cart(
     if not payload.items:
         raise HTTPException(status_code=400, detail="Cart is empty")
 
+    # With the new pricing rule, the whole cart is checked and priced first
+    # (stock, minimum kg, basket value), so a problem on any line stops
+    # checkout before anything is reserved.
+    from app.services import pricing_service
+    tiers = [None] * len(payload.items)
+    if pricing_service.is_new_model():
+        cart_lines = pricing_service.load_cart_lots(db, payload.items)
+        priced = pricing_service.price_cart(db, current_user.id, cart_lines)
+        tiers = [ln["tier"] for ln in priced["lines"]]
+
+    # All or nothing: if any line fails part-way, the orders already made
+    # are cancelled (which releases their stock) and the error is returned.
     orders = []
-    for item in payload.items:
-        order = place_order(
-            db=db,
-            buyer_id=current_user.id,
-            lot_id=item.lot_id,
-            quantity_kg=item.quantity_kg,
-            delivery_address=payload.delivery_address,
-            notes=payload.notes,
-        )
-        orders.append(order)
+    try:
+        for item, tier in zip(payload.items, tiers):
+            order = place_order(
+                db=db,
+                buyer_id=current_user.id,
+                lot_id=item.lot_id,
+                quantity_kg=item.quantity_kg,
+                delivery_address=payload.delivery_address,
+                notes=payload.notes,
+                tier=tier,
+            )
+            orders.append(order)
+    except Exception:
+        for made in orders:
+            try:
+                cancel_order(db, made.id, cancelled_by="system")
+            except Exception:
+                pass
+        raise
 
     combined_total = sum(o.total_kes for o in orders)
 

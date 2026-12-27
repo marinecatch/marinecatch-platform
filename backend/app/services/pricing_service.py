@@ -77,6 +77,112 @@ def resolve_tier(db, buyer_id, lot):
     return "wholesale" if status == "approved" else "retail"
 
 
+def _product_rules(db):
+    from app.models.pricing import ProductRule
+    return db.query(ProductRule).filter(ProductRule.is_active == True).all()
+
+
+def min_wholesale_kg(db, lot):
+    """Minimum kg for a wholesale price on this lot's species and form."""
+    rule = rules.match_product_rule(
+        _product_rules(db), lot.species, getattr(lot, "product_form", None))
+    return rules._d(rule.min_wholesale_qty) if rule is not None else Decimal("5")
+
+
+def wholesale_min_basket(db):
+    """Minimum basket value for wholesale pricing (KES), from the policy table."""
+    from app.models.pricing import PricingPolicy
+    row = (db.query(PricingPolicy)
+             .filter(PricingPolicy.mode == "traded",
+                     PricingPolicy.price_tier == "wholesale").first())
+    value = getattr(row, "min_basket_kes", None) if row is not None else None
+    return rules._d(value, Decimal("12000"))
+
+
+def candidate_tier(db, buyer_id, lot, quantity_kg):
+    """Could this buyer get the wholesale price on this line, ignoring the basket?"""
+    if resolve_tier(db, buyer_id, lot) != "wholesale":
+        return "retail"
+    if rules.meets_min_quantity(quantity_kg, min_wholesale_kg(db, lot)):
+        return "wholesale"
+    return "retail"
+
+
+# ── CARTS ─────────────────────────────────────────────────────────
+
+def load_cart_lots(db, raw_items):
+    """
+    Check every cart line against stock before anything is created.
+    raw_items: objects with lot_id and quantity_kg.
+    Returns [(lot, quantity_kg)]; raises HTTP 400/404 naming the lot.
+    """
+    from fastapi import HTTPException
+    from app.services.inventory_service import get_lot_by_id
+    from app.models.inventory_lot import LotStatus
+
+    if not raw_items:
+        raise HTTPException(status_code=400, detail="Cart is empty")
+    lots, wanted = {}, {}
+    for item in raw_items:
+        if item.quantity_kg is None or item.quantity_kg <= 0:
+            raise HTTPException(status_code=400,
+                                detail=f"Quantity for lot {item.lot_id} must be above 0")
+        if item.lot_id not in lots:
+            lot = get_lot_by_id(db, item.lot_id)
+            if not lot:
+                raise HTTPException(status_code=404,
+                                    detail=f"Inventory lot {item.lot_id} not found")
+            lots[item.lot_id] = lot
+        wanted[item.lot_id] = wanted.get(item.lot_id, 0) + item.quantity_kg
+
+    for lot_id, qty in wanted.items():
+        lot = lots[lot_id]
+        if not lot.is_active or lot.lot_status not in (
+                LotStatus.AVAILABLE, LotStatus.PARTIALLY_SOLD):
+            raise HTTPException(status_code=400,
+                                detail=f"Lot {lot.lot_number} is not available for ordering")
+        if qty > lot.available_kg:
+            raise HTTPException(
+                status_code=400,
+                detail=(f"Not enough stock in lot {lot.lot_number}: "
+                        f"{lot.available_kg}kg available, {qty}kg in the cart"))
+    return [(lots[i.lot_id], i.quantity_kg) for i in raw_items]
+
+
+def price_cart(db, buyer_id, cart_lines):
+    """
+    Price a whole cart. cart_lines: [(lot, quantity_kg)].
+    Wholesale applies per line only when the whole basket reaches the
+    minimum value; otherwise every line is priced retail.
+    """
+    plan = []
+    for lot, qty in cart_lines:
+        candidate = candidate_tier(db, buyer_id, lot, qty) == "wholesale"
+        plan.append({
+            "candidate": candidate,
+            "retail_value": rules.money(rules._d(lot.selling_price_per_kg) * Decimal(str(qty))),
+            "wholesale_value": (rules.money(rules._d(lot.wholesale_price_per_kg)
+                                            * Decimal(str(qty))) if candidate else None),
+        })
+    decision = rules.decide_cart_tiers(plan, wholesale_min_basket(db))
+
+    lines, total = [], rules.ZERO
+    for (lot, qty), tier in zip(cart_lines, decision.tiers):
+        q = build_quote(db, lot, qty, buyer_id=buyer_id, tier=tier)
+        total += rules._d(q["totals"]["total_buyer_pays_kes"])
+        lines.append({"lot": lot, "quantity_kg": qty, "tier": tier, "quote": q})
+    return {
+        "lines": lines,
+        "basket": {
+            "fish_value_kes": _f(decision.basket_total),
+            "min_basket_kes": _f(decision.min_basket),
+            "wholesale_applied": decision.wholesale_applied,
+            "shortfall_kes": _f(decision.shortfall),
+        },
+        "combined_total_kes": _f(rules.money(total)),
+    }
+
+
 # ── THE QUOTE (no database) ───────────────────────────────────────
 
 def build_quote_core(lot, quantity_kg, tier, policy, storage_days=1):
@@ -180,12 +286,33 @@ def build_quote_core(lot, quantity_kg, tier, policy, storage_days=1):
     }
 
 
-def build_quote(db, lot, quantity_kg, buyer_id=None, storage_days=1):
-    """Look up the buyer tier and policy, then quote."""
-    tier = resolve_tier(db, buyer_id, lot)
+def build_quote(db, lot, quantity_kg, buyer_id=None, storage_days=1, tier=None):
+    """
+    Look up the buyer tier and policy, then quote.
+
+    With tier=None (a single-lot quote or order) wholesale applies when the
+    buyer is approved, the lot has a wholesale price, the quantity reaches
+    the minimum kg and the line itself reaches the minimum basket value.
+    A cart passes tier explicitly after deciding for the whole basket.
+    """
+    context = None
+    if resolve_tier(db, buyer_id, lot) == "wholesale":
+        min_kg, min_basket = min_wholesale_kg(db, lot), wholesale_min_basket(db)
+        context = {"min_kg": _f(min_kg), "min_basket_kes": _f(min_basket)}
+    if tier is None:
+        tier = candidate_tier(db, buyer_id, lot, quantity_kg)
+        if tier == "wholesale":
+            value = rules.money(rules._d(lot.wholesale_price_per_kg)
+                                * Decimal(str(quantity_kg)))
+            if value < min_basket:
+                tier = "retail"
     mode = mode_for(lot)
     policy = load_policy(db, mode, tier) if mode == "coordinated" else None
-    return build_quote_core(lot, quantity_kg, tier, policy, storage_days)
+    quote = build_quote_core(lot, quantity_kg, tier, policy, storage_days)
+    if context is not None:
+        context["applied"] = quote["price_tier"] == "wholesale"
+        quote["wholesale"] = context
+    return quote
 
 
 def order_fields(quote):
@@ -228,6 +355,20 @@ def enforcement_mode():
     return mode if mode in ("off", "warn", "enforce") else "warn"
 
 
+def lot_cost(lot, policy, lane_cost_per_kg=0, extra_direct_per_kg=0):
+    """Landed cost per saleable kg and where it came from: 'set', 'estimated' or None."""
+    if getattr(lot, "landed_cost_per_kg", None):
+        return rules._d(lot.landed_cost_per_kg), "set"
+    if getattr(lot, "purchase_price_per_kg", None):
+        storage = (rules._d(getattr(lot, "cold_storage_fee_per_kg_per_day", 0))
+                   * Decimal(str(policy.storage_days_default or 0)))
+        cost = rules.landed_cost_per_kg(
+            lot.purchase_price_per_kg, storage + rules._d(extra_direct_per_kg),
+            policy.loss_allowance_pct, lane_cost_per_kg)
+        return cost, "estimated"
+    return None, None
+
+
 def evaluate_price(lot, price, policy, lane_cost_per_kg=0, extra_direct_per_kg=0):
     """
     Pure: is this per-kg price at or above the lot's floor?
@@ -247,16 +388,7 @@ def evaluate_price(lot, price, policy, lane_cost_per_kg=0, extra_direct_per_kg=0
     cost, source = None, None
 
     if mode_for(lot) == "traded":
-        if getattr(lot, "landed_cost_per_kg", None):
-            cost, source = rules._d(lot.landed_cost_per_kg), "set"
-        elif getattr(lot, "purchase_price_per_kg", None):
-            storage = (rules._d(getattr(lot, "cold_storage_fee_per_kg_per_day", 0))
-                       * Decimal(str(policy.storage_days_default or 0)))
-            cost = rules.landed_cost_per_kg(
-                lot.purchase_price_per_kg,
-                storage + rules._d(extra_direct_per_kg),
-                policy.loss_allowance_pct, lane_cost_per_kg)
-            source = "estimated"
+        cost, source = lot_cost(lot, policy, lane_cost_per_kg, extra_direct_per_kg)
         if cost is not None:
             floors.append(rules.floor_price(
                 cost, policy.floor_margin, policy.min_contribution_per_kg_kes))
@@ -316,7 +448,8 @@ def _is_admin(user):
     return str(getattr(user, "role", "")).lower() in ("admin", "userrole.admin")
 
 
-def enforce_price(db, lot, price, user=None, override_reason=None, old_price=None):
+def enforce_price(db, lot, price, user=None, override_reason=None, old_price=None,
+                  field="selling_price_per_kg"):
     """
     Check a price against the floor and act on PRICING_ENFORCEMENT.
     Returns the check result; result["price_warning"] is set when a price
@@ -351,7 +484,7 @@ def enforce_price(db, lot, price, user=None, override_reason=None, old_price=Non
         logger.warning("%s [lot %s]", msg, getattr(lot, "lot_number", "new"))
 
     result["_audit"] = {"old": old_price, "new": price, "reason": audit_reason,
-                        "user_id": getattr(user, "id", None)}
+                        "user_id": getattr(user, "id", None), "field": field}
     if getattr(lot, "id", None):
         record_breach(db, lot, result)
     return result
@@ -364,6 +497,48 @@ def record_breach(db, lot, result):
     if not a or not getattr(lot, "id", None):
         return
     db.add(PricingAudit(
-        lot_id=lot.id, field="selling_price_per_kg",
+        lot_id=lot.id, field=a.get("field", "selling_price_per_kg"),
         old_value=a["old"], new_value=a["new"],
         reason=a["reason"], approved_by=a["user_id"]))
+
+
+# ── PRICE SUGGESTIONS ─────────────────────────────────────────────
+
+def suggest_from_cost(lot, wholesale_policy, retail_policy, lane_cost_per_kg=0,
+                      extra_direct_per_kg=0):
+    """
+    Pure: suggested wholesale and retail prices for a MarineCatch-owned
+    lot, from its landed cost, each at its target margin and never below
+    the floor. Returns None when the lot is not traded or has no cost.
+    """
+    if mode_for(lot) != "traded":
+        return None
+    cost, source = lot_cost(lot, retail_policy, lane_cost_per_kg, extra_direct_per_kg)
+    if cost is None:
+        return None
+
+    def one(policy):
+        price = rules.suggest_price(cost, policy.target_margin, policy.floor_margin,
+                                    policy.min_contribution_per_kg_kes)
+        floor = rules.floor_price(cost, policy.floor_margin,
+                                  policy.min_contribution_per_kg_kes)
+        return {"price_per_kg": _f(price), "floor_per_kg": _f(floor),
+                "target_margin": _f(rules._d(policy.target_margin)),
+                "profit_per_kg": _f(price - cost)}
+
+    return {"landed_cost_per_kg": _f(cost), "cost_source": source,
+            "wholesale": one(wholesale_policy), "retail": one(retail_policy)}
+
+
+def suggest_prices(db, lot):
+    from app.models.pricing import PricingPolicy
+
+    def policy(tier):
+        return (db.query(PricingPolicy)
+                  .filter(PricingPolicy.mode == "traded",
+                          PricingPolicy.price_tier == tier).first())
+
+    ws, rt = policy("wholesale"), policy("retail")
+    if ws is None or rt is None:
+        return None
+    return suggest_from_cost(lot, ws, rt, _lane_cost(db), _lot_per_kg_costs(db, lot))

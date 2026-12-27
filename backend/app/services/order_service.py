@@ -41,6 +41,7 @@ def place_order(
     quantity_kg:      float,
     delivery_address: Optional[str] = None,
     notes:            Optional[str] = None,
+    tier:             Optional[str] = None,
 ) -> Order:
     """
     Core order placement function.
@@ -105,7 +106,8 @@ def place_order(
     # rule in pricing_service (the same one /quote shows the buyer).
     if pricing_service.is_new_model():
         priced = pricing_service.order_fields(
-            pricing_service.build_quote(db, lot, quantity_kg, buyer_id=buyer_id)
+            pricing_service.build_quote(
+                db, lot, quantity_kg, buyer_id=buyer_id, tier=tier)
         )
     else:
         value = calculate_order_value(lot, quantity_kg)

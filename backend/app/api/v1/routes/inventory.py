@@ -32,6 +32,25 @@ from app.api.v1.routes.users import get_current_user
 from app.services.fee_service import calculate_full_fee_breakdown
 from app.services import pricing_service
 from types import SimpleNamespace
+from datetime import datetime, timezone
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+
+_optional_bearer = HTTPBearer(auto_error=False)
+
+
+def get_optional_user(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_optional_bearer),
+    db: Session = Depends(get_db),
+):
+    """The signed-in user if there is a valid token; otherwise None (anonymous)."""
+    if not credentials:
+        return None
+    from app.core.security import decode_token
+    from app.services.user_service import get_user_by_id
+    payload = decode_token(credentials.credentials)
+    if not payload:
+        return None
+    return get_user_by_id(db, payload["user_id"])
 from app.models.inventory_lot import InventoryLot, LotStatus
 from app.models.user import User
 from app.services.ledger_service import record_stock_purchase
@@ -620,7 +639,8 @@ def get_my_lots(
 def get_lot_quote(
     lot_id: int,
     quantity_kg: float = Query(..., gt=0),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user = Depends(get_optional_user),
 ):
     """
     Calculate a buyer quote for a specific inventory lot.
@@ -652,7 +672,9 @@ def get_lot_quote(
         )
 
     if pricing_service.is_new_model():
-        return pricing_service.build_quote(db, lot, quantity_kg)
+        return pricing_service.build_quote(
+            db, lot, quantity_kg,
+            buyer_id=current_user.id if current_user else None)
 
     breakdown = calculate_full_fee_breakdown(
         lot=lot,
@@ -728,6 +750,7 @@ def get_fee_breakdown(
     delivery_distance_km: float = Query(None),
     is_export_grade:      bool  = Query(False),
     db: Session = Depends(get_db),
+    current_user = Depends(get_optional_user),
 ):
     """
     Full fee breakdown before placing an order.
@@ -751,7 +774,8 @@ def get_fee_breakdown(
 
     if pricing_service.is_new_model():
         return pricing_service.build_quote(
-            db, lot, quantity_kg, storage_days=storage_days)
+            db, lot, quantity_kg, storage_days=storage_days,
+            buyer_id=current_user.id if current_user else None)
 
     return calculate_full_fee_breakdown(
         lot=                  lot,
@@ -770,6 +794,39 @@ class LotUpdateRequest(BaseModel):
     notes:                Optional[str]   = None
     weight_kg:            Optional[float] = None
     override_reason:      Optional[str]   = None  # for a price below the floor
+    wholesale_price_per_kg: Optional[float] = None  # 0 clears it
+    landed_cost_per_kg:     Optional[float] = None  # real cost, if known; 0 clears it
+
+# ── ADMIN — suggested prices from cost ───────────────────────────
+@router.get("/{lot_id}/price/suggest")
+def suggest_lot_prices(
+    lot_id: int,
+    current_user = Depends(get_current_user),
+    db: Session  = Depends(get_db),
+):
+    """
+    Suggested wholesale and retail price for a MarineCatch-owned lot, from
+    its landed cost at the target margin, never below the floor. Nothing
+    is saved; set the prices with PATCH /inventory/{id}.
+    """
+    if str(current_user.role).lower() not in ["admin", "userrole.admin"]:
+        raise HTTPException(status_code=403, detail="Admin only")
+    lot = get_lot_by_id(db, lot_id)
+    if not lot:
+        raise HTTPException(status_code=404, detail="Lot not found")
+    result = pricing_service.suggest_prices(db, lot)
+    if result is None:
+        return {
+            "lot_number": lot.lot_number,
+            "suggestion": None,
+            "message": ("No cost-based suggestion: this lot is the seller's "
+                        "stock, or it has no purchase price or landed cost yet."),
+        }
+    result["lot_number"] = lot.lot_number
+    result["current_retail_per_kg"] = lot.selling_price_per_kg
+    result["current_wholesale_per_kg"] = lot.wholesale_price_per_kg
+    return result
+
 
 # ── PROTECTED — update lot (admin only) ──────────────────────────
 @router.patch("/{lot_id}")
@@ -796,6 +853,27 @@ def update_lot(
             override_reason=payload.override_reason,
             old_price=lot.selling_price_per_kg)
         lot.selling_price_per_kg = payload.selling_price_per_kg
+        lot.price_set_by, lot.price_set_at = current_user.id, datetime.now(timezone.utc)
+    if payload.landed_cost_per_kg is not None:
+        lot.landed_cost_per_kg = payload.landed_cost_per_kg or None
+    if payload.wholesale_price_per_kg is not None:
+        if payload.wholesale_price_per_kg <= 0:
+            lot.wholesale_price_per_kg = None
+        else:
+            if payload.wholesale_price_per_kg > lot.selling_price_per_kg:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Wholesale price cannot be higher than the retail price")
+            wholesale_check = pricing_service.enforce_price(
+                db, lot, payload.wholesale_price_per_kg, user=current_user,
+                override_reason=payload.override_reason,
+                old_price=lot.wholesale_price_per_kg,
+                field="wholesale_price_per_kg")
+            lot.wholesale_price_per_kg = payload.wholesale_price_per_kg
+            lot.price_set_by, lot.price_set_at = current_user.id, datetime.now(timezone.utc)
+            if wholesale_check.get("price_warning") and not (
+                    price_check and price_check.get("price_warning")):
+                price_check = wholesale_check
     if payload.lot_status is not None:
         if payload.lot_status not in [st.value for st in LotStatus]:
             raise HTTPException(

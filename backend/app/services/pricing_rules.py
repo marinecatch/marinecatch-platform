@@ -211,3 +211,60 @@ def traded_line(price_per_kg, landed_cost_per_kg_value, quantity_kg):
         profit=total - cost,
         margin=gross_margin(total, cost),
     )
+
+
+# ── PRODUCT RULES AND CART TIERS ──────────────────────────────────
+
+def match_product_rule(rules_list, species, product_form):
+    """
+    Pick the most specific active rule: species + form, then species,
+    then form, then the '*' / '*' default. Each rule needs .species,
+    .product_form and .is_active. Returns None when nothing matches.
+    """
+    sp = (species or "").strip().lower()
+    pf = (getattr(product_form, "value", product_form) or "").strip().lower()
+    best, best_rank = None, -1
+    for r in rules_list:
+        if not r.is_active:
+            continue
+        rs, rf = (r.species or "*").lower(), (r.product_form or "*").lower()
+        if rs not in ("*", sp) or rf not in ("*", pf):
+            continue
+        rank = (2 if rs == sp else 0) + (1 if rf == pf else 0)
+        if rank > best_rank:
+            best, best_rank = r, rank
+    return best
+
+
+@dataclass(frozen=True)
+class CartTiers:
+    tiers: tuple             # "wholesale" or "retail", one per line
+    basket_total: Decimal    # whole basket at the best price each line can get
+    min_basket: Decimal
+    wholesale_applied: bool
+    shortfall: Decimal       # how much more is needed for wholesale; 0 if none
+
+
+def decide_cart_tiers(lines, min_basket_kes):
+    """
+    lines: dicts with candidate (bool), retail_value, wholesale_value.
+    A candidate line is one the buyer could get wholesale on (approved
+    buyer, wholesale price set, minimum kg met). They get it only if the
+    WHOLE basket, with each line at its best price, reaches the minimum
+    basket value. Otherwise every line is priced retail.
+    """
+    minimum = money(min_basket_kes)
+    total = ZERO
+    any_candidate = False
+    for ln in lines:
+        if ln["candidate"]:
+            any_candidate = True
+            total += money(ln["wholesale_value"])
+        else:
+            total += money(ln["retail_value"])
+    if any_candidate and total >= minimum:
+        tiers = tuple("wholesale" if ln["candidate"] else "retail" for ln in lines)
+        return CartTiers(tiers, total, minimum, True, ZERO)
+    short = minimum - total if any_candidate else ZERO
+    return CartTiers(tuple("retail" for _ in lines), total, minimum, False,
+                     short if short > 0 else ZERO)
