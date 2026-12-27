@@ -49,14 +49,21 @@ class Settings(BaseSettings):
     AT_USERNAME:       str = "sandbox"
     AT_USSD_SHORTCODE: str = "*384*71253#"
 
-    # Media storage (catch photos, catalogue images) — S3 + CloudFront.
+        # Media storage (catch photos, catalogue images) — S3-compatible
+    # object storage (Cloudflare R2; AWS S3+CloudFront was planned
+    # originally but blocked by an AWS account-verification hold, so
+    # this points at R2 instead — same backend-controlled upload path,
+    # same boto3 S3 API, just a different endpoint/credentials).
     # Backend-controlled upload: the same validate/resize path serves
     # HTML, React and WhatsApp. Originals are private; only medium/thumb
-    # derivatives are served publicly, through CloudFront.
-    AWS_REGION:           str = "af-south-1"
-    MEDIA_BUCKET:         str = ""
-    MEDIA_CDN_BASE_URL:   str = ""   # e.g. https://media.marinecatchafrica.com
-    MAX_UPLOAD_MB:        int = 10
+    # derivatives are served publicly, through the CDN base URL below.
+    AWS_REGION:               str = "auto"  # R2 ignores region; "auto" is its convention
+    MEDIA_BUCKET:             str = ""
+    MEDIA_CDN_BASE_URL:       str = ""   # e.g. https://pub-xxxx.r2.dev or a custom domain
+    MEDIA_S3_ENDPOINT_URL:    str = ""   # e.g. https://<account-id>.r2.cloudflarestorage.com — blank = real AWS S3
+    MEDIA_S3_ACCESS_KEY_ID:   str = ""
+    MEDIA_S3_SECRET_ACCESS_KEY: str = ""
+    MAX_UPLOAD_MB:            int = 10
 
     # Pricing: which fee rule quotes and orders use.
     #   "legacy" = the two old fee engines, exactly as before (default)

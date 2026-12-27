@@ -13,10 +13,14 @@
 import os
 import io
 import itertools
+import tempfile
 import unittest
 
-_DB_PATH = "/tmp/mc_test_catch_images.db"
-os.environ["DATABASE_URL"] = f"sqlite:///{_DB_PATH}"
+# tempfile.gettempdir() gives the right OS-specific temp folder and path
+# format (Linux: /tmp/..., Windows: C:\Users\...\AppData\Local\Temp\...),
+# so this file no longer assumes a Unix-style /tmp path exists.
+_DB_PATH = os.path.join(tempfile.gettempdir(), "mc_test_catch_images.db")
+os.environ["DATABASE_URL"] = "sqlite:///" + _DB_PATH
 
 from app.main import app
 from app.database.connection import Base, engine, SessionLocal

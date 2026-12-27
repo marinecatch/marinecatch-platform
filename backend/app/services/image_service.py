@@ -60,12 +60,19 @@ def normalize_species_key(species: Optional[str]) -> str:
 def _s3_client():
     import boto3
     from botocore.config import Config as BotoConfig
-    return boto3.client(
-        "s3",
-        region_name=settings.AWS_REGION,
-        config=BotoConfig(retries={"max_attempts": 3, "mode": "standard"}),
-    )
-
+    kwargs = {
+        "region_name": settings.AWS_REGION,
+        "config": BotoConfig(retries={"max_attempts": 3, "mode": "standard"}),
+    }
+    # MEDIA_S3_ENDPOINT_URL set => an S3-compatible provider (Cloudflare
+    # R2, etc.) rather than real AWS S3. Credentials are passed explicitly
+    # here (not left to boto3's default chain) so this one bucket's keys
+    # never collide with any other AWS credentials this process might see.
+    if settings.MEDIA_S3_ENDPOINT_URL:
+        kwargs["endpoint_url"] = settings.MEDIA_S3_ENDPOINT_URL
+        kwargs["aws_access_key_id"] = settings.MEDIA_S3_ACCESS_KEY_ID
+        kwargs["aws_secret_access_key"] = settings.MEDIA_S3_SECRET_ACCESS_KEY
+    return boto3.client("s3", **kwargs)
 
 def build_url(storage_key: Optional[str]) -> Optional[str]:
     if not storage_key or not settings.MEDIA_CDN_BASE_URL:
