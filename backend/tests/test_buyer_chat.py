@@ -1,0 +1,134 @@
+import asyncio
+import sys
+import unittest
+from types import SimpleNamespace as NS
+
+sys.path.insert(0, ".")
+from app.services import buyer_chat, buyer_faq
+
+
+class FakeSS:
+    """Stands in for sourcing_service with an in-memory store."""
+    def __init__(self, open_req=None):
+        self.records = []
+        self.open_req = open_req
+
+    def record_request(self, db, phone, kind, a, raw, user=None):
+        req = NS(kind=kind, species_key=a.species_key, species_text=a.species_text,
+                 quantity_kg=a.quantity_kg, product_form=", ".join(a.forms) or None,
+                 town=a.town, needed_by_text=a.needed_by, customer_type=a.customer_type)
+        self.records.append(req)
+        return req, True
+
+    def open_recent_sourcing(self, db, phone):
+        return self.open_req
+
+    def add_followup(self, db, req, a, raw):
+        req.quantity_kg = req.quantity_kg or a.quantity_kg
+        req.town = req.town or a.town
+        req.needed_by_text = req.needed_by_text or a.needed_by
+        return req
+
+    def missing_for(self, req):
+        from app.services import sourcing_service as real
+        return real.missing_for(req)
+
+    def analysis_from(self, req):
+        from app.services import sourcing_service as real
+        return real.analysis_from(req)
+
+
+def lot(kg=30, species="squid"):
+    return NS(available_kg=kg, grade="A", condition="fresh", landing_site="kinondo",
+              lot_number="LOT-1", species=species)
+
+
+def run(text, lots=None, ss=None, user=None):
+    sent = []
+
+    async def send(phone, msg):
+        sent.append(msg)
+
+    ss = ss or FakeSS()
+    handled = asyncio.run(buyer_chat.handle_free_text(
+        None, "254700000000", text.lower(), user, send,
+        lambda db, species=None, limit=50: (lots or {}).get(species, []),
+        lambda db, u, l: "KES 900/kg", ss))
+    return handled, sent, ss
+
+
+class Chat(unittest.TestCase):
+    def test_unlisted_species_is_recorded_and_not_promised(self):
+        handled, sent, ss = run("Do you have octopus?")
+        self.assertTrue(handled)
+        self.assertEqual(ss.records[0].species_key, "octopus")
+        self.assertIn("not listed right now", sent[0])
+        self.assertIn("can't confirm availability", sent[0])
+        self.assertIn("how many kg", sent[0])
+        self.assertNotIn("KES", sent[0])
+
+    def test_listed_species_shows_real_stock(self):
+        handled, sent, ss = run("Can I get 20kg of squid?", lots={"squid": [lot(30)]})
+        self.assertTrue(handled)
+        self.assertIn("30kg @ KES 900/kg", sent[0])
+        self.assertIn("ORDER squid 20", sent[0])
+        self.assertEqual(ss.records, [])
+
+    def test_more_than_stock_records_the_shortfall(self):
+        handled, sent, ss = run("I need 50kg squid", lots={"squid": [lot(30)]})
+        self.assertIn("We have 30kg listed", sent[0])
+        self.assertNotIn("ORDER squid", sent[0])
+        self.assertEqual(len(ss.records), 1)
+
+    def test_kamba_asks_which(self):
+        handled, sent, ss = run("do you have kamba")
+        self.assertIn("prawns or lobster", sent[0])
+
+    def test_faq_location(self):
+        handled, sent, ss = run("Where are you based?")
+        self.assertTrue(handled)
+        self.assertIn("Diani", sent[0])
+
+    def test_delivery_known_town_not_recorded(self):
+        handled, sent, ss = run("do you deliver to eldoret?")
+        self.assertIn("KES 1,200", sent[0])
+        self.assertEqual(ss.records, [])
+
+    def test_delivery_unquoted_town_is_recorded_for_the_team(self):
+        handled, sent, ss = run("How much is delivery to Kiambu?")
+        self.assertEqual(ss.records[0].kind, "delivery_query")
+        self.assertIn("do not have a standard charge", sent[0])
+
+    def test_human(self):
+        handled, sent, ss = run("I want to speak to a human")
+        self.assertEqual(ss.records[0].kind, "human_request")
+        self.assertIn("6am and 8pm", sent[0])
+
+    def test_followup_attaches_details(self):
+        req = NS(kind="sourcing", species_key="octopus", species_text="octopus",
+                 quantity_kg=None, product_form=None, town=None,
+                 needed_by_text=None, customer_type=None)
+        handled, sent, ss = run("15 kg to Thika next week", ss=FakeSS(open_req=req))
+        self.assertTrue(handled)
+        self.assertEqual(req.quantity_kg, 15)
+        self.assertEqual(req.town, "thika")
+        self.assertIn("added that to your request", sent[0])
+
+    def test_unrelated_text_is_not_handled(self):
+        handled, sent, ss = run("thanks a lot")
+        self.assertFalse(handled)
+        self.assertEqual(sent, [])
+
+    def test_detail_without_open_request_not_handled(self):
+        handled, sent, ss = run("15 kg to Thika next week")
+        self.assertFalse(handled)
+
+    def test_no_price_or_time_invented_for_unlisted(self):
+        _, sent, _ = run("can you source lobster next week")
+        text = sent[0].lower()
+        for bad in ("kes", "tomorrow", "days", "hours"):
+            self.assertNotIn(bad, text)
+
+
+if __name__ == "__main__":
+    unittest.main()

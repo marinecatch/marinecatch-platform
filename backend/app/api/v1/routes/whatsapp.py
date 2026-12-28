@@ -803,6 +803,20 @@ async def route_buyer_message(
             "Type MENU to return.")
         return
 
+    # ── QUESTIONS AND REQUESTS IN PLAIN WORDS ─────────────────
+    # Approved FAQ answers, real stock when a species is named, and a saved
+    # request for the team when we do not hold it. Anything else goes on to
+    # the AI fallback below.
+    try:
+        from app.services import buyer_chat, sourcing_service
+        if await buyer_chat.handle_free_text(
+                db, from_phone, text, user, send_text, get_available_lots,
+                whatsapp_pricing.price_line, sourcing_service):
+            return
+    except Exception as e:
+        db.rollback()
+        print(f"buyer free-text handler failed: {e}")
+
     # ── DEFAULT — AI FALLBACK ─────────────────────────────────
     try:
         from app.services.whatsapp_ai_service import get_ai_response

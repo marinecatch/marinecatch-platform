@@ -1,0 +1,113 @@
+"""
+Plain-language part of the WhatsApp buyer chat.
+
+Runs only after every fixed command (MENU, FISH, ORDER ..., PRICE ...) has
+had its turn. It answers approved FAQs, shows real stock when someone asks
+for a species we hold, and records everything else as a request for the team.
+
+It never states a price, stock level or delivery time of its own. Stock and
+prices come from the lots passed in; timing is always left to the team.
+The collaborators (send, get_lots, price_line, the sourcing service) are
+passed in so this can be tested without WhatsApp or a database.
+"""
+from app.services import buyer_faq as faq
+
+ORDERABLE = {"tuna", "octopus", "prawns", "lobster", "snapper", "kingfish",
+             "sardines", "crab", "rabbitfish", "parrotfish", "goatfish",
+             "rockcod", "barracuda", "jack", "squid", "shark", "sea_cucumber"}
+
+QUOTED_TOWNS = {t for t, _ in faq.DELIVERY_BY_TOWN}
+
+
+def _ask_for(missing):
+    if not missing:
+        return ""
+    return "\n\nTo help us, please reply with: " + ", ".join(missing) + "."
+
+
+async def handle_free_text(db, phone, text, user, send, get_lots, price_line, ss):
+    """Returns True when the message was handled here."""
+    a = faq.analyze(text)
+    intent = faq.faq_intent(text)
+
+    # A person asked for a person
+    if intent == "human":
+        ss.record_request(db, phone, "human_request", a, text, user)
+        await send(phone, faq.FAQ_TEXT["human"])
+        return True
+
+    # A fish named in a request or question
+    if a.species_key and a.looks_like_request:
+        await _species_request(db, phone, text, user, a, send, get_lots, price_line, ss)
+        return True
+
+    # Approved answers
+    if intent:
+        if intent == "delivery" and a.town and a.town not in QUOTED_TOWNS \
+                and a.town != "nairobi":
+            # A town or area we cannot quote from the list: the team confirms
+            ss.record_request(db, phone, "delivery_query", a, text, user)
+        await send(phone, faq.faq_answer(intent, text))
+        return True
+
+    # Details sent after a request ("15 kg, Thika, next week")
+    if a.has_details():
+        req = ss.open_recent_sourcing(db, phone)
+        if req is not None:
+            req = ss.add_followup(db, req, a, text)
+            await send(phone,
+                       f"Thanks, I've added that to your request "
+                       f"({faq.summary(ss.analysis_from(req))}). Our team "
+                       f"will reply here {faq.REPLY_HOURS}."
+                       + _ask_for(ss.missing_for(req)))
+            return True
+
+    return False
+
+
+async def _species_request(db, phone, text, user, a, send, get_lots, price_line, ss):
+    key = a.species_key
+    name = (a.species_text or key).title()
+
+    if key == "kamba":
+        ss.record_request(db, phone, "sourcing", a, text, user)
+        await send(phone, "Kamba can mean prawns or lobster. Which one do you "
+                          "want? Reply PRAWNS or LOBSTER, with how many kg and "
+                          "your town.")
+        return
+
+    lots = get_lots(db, species=key, limit=50)
+    if lots:
+        total = sum(float(l.available_kg) for l in lots)
+        lines = [f"*{name} available now* 🐟\n"]
+        for lot in lots[:3]:
+            lines.append(
+                f"• {lot.available_kg}kg @ {price_line(db, user, lot)}\n"
+                f"  Grade: {lot.grade} | {lot.condition.title()}\n"
+                f"  Location: {lot.landing_site.title()}\n"
+                f"  Lot: {lot.lot_number}")
+        short = a.quantity_kg and a.quantity_kg > total
+        if key in ORDERABLE and not short:
+            lines.append(f"\nTo order: type *ORDER {key} "
+                         f"{int(a.quantity_kg) if a.quantity_kg else 20}*")
+        else:
+            req, _ = ss.record_request(db, phone, "sourcing", a, text, user)
+            if short:
+                lines.append(f"\nWe have {total:g}kg listed. For the rest, our "
+                             "team will check sourcing and reply here "
+                             f"{faq.REPLY_HOURS}. We cannot confirm it yet.")
+            else:
+                lines.append("\nOur team will confirm your order and reply "
+                             f"here {faq.REPLY_HOURS}.")
+        await send(phone, "\n".join(lines))
+        return
+
+    req, created = ss.record_request(db, phone, "sourcing", a, text, user)
+    head = (f"Thanks. {name} is not listed right now, so I've recorded your "
+            "request for our team.\n\n"
+            "I can't confirm availability, price or delivery time yet. Our "
+            f"team will check sourcing and reply here {faq.REPLY_HOURS}."
+            if created else
+            f"Thanks, I've added that to your {name} request. Our team will "
+            f"reply here {faq.REPLY_HOURS}.")
+    await send(phone, head + _ask_for(ss.missing_for(req)))

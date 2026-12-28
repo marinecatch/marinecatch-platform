@@ -33,6 +33,7 @@ from app.api.v1.routes import (
     organizations,
     traceability,
     pricing,
+    sourcing,
 )
 
 @asynccontextmanager
@@ -124,6 +125,7 @@ app.include_router(intelligence.router, prefix="/api/v1")
 app.include_router(images.router, prefix="/api/v1")
 app.include_router(organizations.router, prefix="/api/v1")
 app.include_router(pricing.router, prefix="/api/v1")
+app.include_router(sourcing.router, prefix="/api/v1")
 app.include_router(traceability.router, prefix="/api/v1")
 @app.get("/", tags=["System"])
 def root():

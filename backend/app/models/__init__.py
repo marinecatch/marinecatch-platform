@@ -3,6 +3,7 @@
 # Add every new model to this file.
 
 from app.models.user import User
+from app.models.sourcing_request import SourcingRequest
 from app.models.cold_storage import ColdStorageFacility
 from app.models.inventory_lot import InventoryLot
 from app.models.fish import FishListing

@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Buyer Requests — MarineCatch Admin</title>
+    <link rel="stylesheet" href="/admin/static/css/admin.css">
+</head>
+<body>
+<div class="layout">
+    <div class="sidebar-overlay" onclick="toggleSidebar()"></div>
+    <aside class="sidebar">
+        <div class="sidebar-header">
+            <div class="sidebar-logo"><img src="/landing/assets/marinecatch%20logo-01.svg" alt="MarineCatch" style="height:24px; vertical-align:middle; margin-right:6px;"> MarineCatch</div>
+            <div class="sidebar-subtitle">Admin Operations Panel</div>
+        </div>
+        <nav class="sidebar-nav">
+            <div class="nav-section">Operations</div>
+            <a href="/admin/pages/dashboard.html" class="nav-item"><span class="icon">📊</span> Dashboard</a>
+            <a href="/admin/pages/orders.html" class="nav-item"><span class="icon">📦</span> Orders</a>
+            <a href="/admin/pages/inventory.html" class="nav-item"><span class="icon">🐟</span> Inventory</a>
+            <div class="nav-section">Finance</div>
+            <a href="/admin/pages/payments.html" class="nav-item"><span class="icon">💳</span> Payments</a>
+            <a href="/admin/pages/payouts.html" class="nav-item"><span class="icon">💚</span> Fisher Payouts</a>
+            <a href="/admin/pages/settlement.html" class="nav-item"><span class="icon">🏦</span> Settlement</a>
+            <div class="nav-section">Pricing</div>
+            <a href="/admin/pages/pricing.html" class="nav-item"><span class="icon">🏷️</span> Pricing Settings</a>
+            <a href="/admin/pages/organizations.html" class="nav-item"><span class="icon">🏢</span> Organizations</a>
+            <div class="nav-section">Growth</div>
+            <a href="/admin/pages/sales.html" class="nav-item"><span class="icon">📈</span> Sales & CRM</a>
+            <a href="/admin/pages/newsletter.html" class="nav-item"><span class="icon">📰</span> Blue Economy Intel</a>
+            <a href="/admin/pages/whatsapp-inbox.html" class="nav-item"><span class="icon">💬</span> WhatsApp Inbox</a>
+            <a href="/admin/pages/sourcing.html" class="nav-item active"><span class="icon">📝</span> Buyer Requests</a>
+            <div class="nav-section">Network</div>
+            <a href="/admin/pages/users.html" class="nav-item"><span class="icon">👥</span> Users</a>
+            <a href="/admin/pages/compliance.html" class="nav-item"><span class="icon">✅</span> Compliance</a>
+            <a href="/admin/pages/logistics.html" class="nav-item"><span class="icon">🚚</span> Logistics</a>
+            <a href="/admin/pages/logistics-network.html" class="nav-item"><span class="icon">🧊</span> Logistics Network</a>
+            <a href="/admin/pages/intelligence.html" class="nav-item"><span class="icon">🌍</span> Intelligence</a>
+            <div class="nav-section">Account</div>
+            <a href="#" class="nav-item" onclick="clearToken()"><span class="icon">🚪</span> Sign Out</a>
+        </nav>
+    </aside>
+
+    <main class="main">
+        <div class="topbar">
+            <button class="mobile-menu-btn" onclick="toggleSidebar()">☰</button>
+            <div>
+                <div class="page-title">Buyer Requests</div>
+                <div class="page-subtitle">Fish buyers asked for that we do not list, delivery questions and requests for a person</div>
+            </div>
+            <div class="topbar-right">
+                <span class="admin-badge">👤 <span id="admin-name">Admin</span></span>
+                <button class="btn btn-outline btn-sm" onclick="openProfileModal()">My Account</button>
+            </div>
+        </div>
+
+        <div id="msg" class="alert" style="display:none"></div>
+
+        <div class="card">
+            <div class="card-title">What buyers are asking for</div>
+            <div id="summary"><div class="loading"><div class="spinner"></div>Loading...</div></div>
+        </div>
+
+        <div class="card">
+            <div class="card-title">Requests</div>
+            <div style="display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap;">
+                <select id="f-status" class="form-control" style="max-width:180px" onchange="loadRequests()">
+                    <option value="">All statuses</option>
+                    <option value="new">New</option>
+                    <option value="in_progress">In progress</option>
+                    <option value="quoted">Quoted</option>
+                    <option value="won">Won</option>
+                    <option value="lost">Lost</option>
+                </select>
+                <select id="f-kind" class="form-control" style="max-width:200px" onchange="loadRequests()">
+                    <option value="">All kinds</option>
+                    <option value="sourcing">Fish requests</option>
+                    <option value="delivery_query">Delivery questions</option>
+                    <option value="human_request">Asked for a person</option>
+                </select>
+            </div>
+            <p style="font-size:13px;color:var(--text-light);margin-bottom:12px">
+                The chat has not promised stock, a price or a delivery time on any of these. Reply to the buyer from WhatsApp, then update the status here.
+                A lost request needs a reason, so we learn why we lose sales.
+            </p>
+            <div id="list"><div class="loading"><div class="spinner"></div>Loading...</div></div>
+        </div>
+    </main>
+</div>
+
+<script src="/admin/static/js/admin.js"></script>
+<script>
+
+if (!requireAuth()) throw new Error('Not authenticated');
+showUser();
+
+function esc(v) {
+    return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+async function api(method, path, body) {
+    const res = await fetch(`${API}${path}`, {
+        method,
+        headers: { 'Authorization': `Bearer ${getToken()}`, 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body)
+    });
+    if (res.status === 401) { clearToken(); return { ok: false, data: {} }; }
+    let data = {};
+    try { data = await res.json(); } catch (e) {}
+    return { ok: res.ok, status: res.status, data };
+}
+
+function flash(text, ok) {
+    const el = document.getElementById('msg');
+    el.className = 'alert ' + (ok ? 'alert-success' : 'alert-error');
+    el.textContent = text;
+    el.style.display = 'block';
+    setTimeout(() => { el.style.display = 'none'; }, 6000);
+}
+
+const KIND_LABEL = { sourcing: 'Fish request', delivery_query: 'Delivery question', human_request: 'Asked for a person' };
+let LOST_REASONS = [];
+
+function table(rows, nameHead) {
+    if (!rows.length) return '<div style="color:var(--text-light)">Nothing yet.</div>';
+    return '<table><thead><tr><th>' + esc(nameHead) + '</th><th>People</th><th>Kg asked</th></tr></thead><tbody>' +
+        rows.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.people)}</td><td>${esc(r.requested_kg)}</td></tr>`).join('') +
+        '</tbody></table>';
+}
+
+async function loadSummary() {
+    const r = await api('GET', '/api/v1/sourcing-requests/summary');
+    const el = document.getElementById('summary');
+    if (!r.ok) { el.textContent = 'Could not load the summary.'; return; }
+    const d = r.data;
+    el.innerHTML = `
+        <div style="margin-bottom:12px"><strong>${esc(d.open)}</strong> open request(s)</div>
+        <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:16px;">
+            <div><div style="font-weight:600;margin-bottom:6px">By fish</div>${table(d.by_species || [], 'Fish')}</div>
+            <div><div style="font-weight:600;margin-bottom:6px">By town</div>${table(d.by_town || [], 'Town')}</div>
+        </div>
+        <p style="font-size:12px;color:var(--text-light);margin-top:8px">People are counted once each. Early numbers are small, so read them as hints, not trends.</p>`;
+}
+
+function statusSelect(r) {
+    const opts = ['new', 'in_progress', 'quoted', 'won', 'lost'];
+    return `<select class="form-control" onchange="setStatus(${r.id}, this.value)">` +
+        opts.map(o => `<option value="${o}" ${o === r.status ? 'selected' : ''}>${esc(o.replace('_', ' '))}</option>`).join('') +
+        '</select>' + (r.lost_reason ? `<div style="font-size:12px;color:var(--text-light)">${esc(r.lost_reason.replace('_', ' '))}</div>` : '');
+}
+
+async function loadRequests() {
+    const status = document.getElementById('f-status').value;
+    const kind = document.getElementById('f-kind').value;
+    const q = new URLSearchParams();
+    if (status) q.set('status', status);
+    if (kind) q.set('kind', kind);
+    const r = await api('GET', '/api/v1/sourcing-requests?' + q.toString());
+    const el = document.getElementById('list');
+    if (!r.ok) { el.textContent = 'Could not load requests.'; return; }
+    LOST_REASONS = r.data.lost_reasons || [];
+    const rows = r.data.requests || [];
+    if (!rows.length) { el.innerHTML = '<div style="color:var(--text-light)">No requests.</div>'; return; }
+    el.innerHTML = '<div style="overflow-x:auto"><table><thead><tr>' +
+        '<th>When</th><th>Kind</th><th>Buyer</th><th>Fish</th><th>Kg</th><th>Form</th><th>Town</th><th>Needed</th><th>Type</th><th>Status</th><th>Notes</th></tr></thead><tbody>' +
+        rows.map(x => `<tr>
+            <td>${esc(String(x.created_at || '').slice(0, 16).replace('T', ' '))}</td>
+            <td>${esc(KIND_LABEL[x.kind] || x.kind)}</td>
+            <td><a href="https://wa.me/${encodeURIComponent(x.phone_number)}" target="_blank" rel="noopener">${esc(x.phone_number)}</a></td>
+            <td>${esc(x.species_text || '—')}</td>
+            <td>${esc(x.quantity_kg ?? '—')}</td>
+            <td>${esc(x.product_form || '—')}</td>
+            <td>${esc(x.town || '—')}</td>
+            <td>${esc(x.needed_by_text || '—')}</td>
+            <td>${esc(x.customer_type || '—')}</td>
+            <td>${statusSelect(x)}</td>
+            <td style="max-width:260px;white-space:pre-wrap;font-size:12px">${esc(x.raw_text || '')}${x.notes ? '\n' + esc(x.notes) : ''}
+                <div><button class="btn btn-outline btn-sm" onclick="addNote(${x.id})">Add note</button></div></td>
+        </tr>`).join('') + '</tbody></table></div>';
+}
+
+async function setStatus(id, status) {
+    const body = { status };
+    if (status === 'lost') {
+        const reason = prompt('Why was it lost? Type one of: ' + LOST_REASONS.join(', '));
+        if (!reason) { loadRequests(); return; }
+        body.lost_reason = reason.trim();
+    }
+    const r = await api('PATCH', `/api/v1/sourcing-requests/${id}`, body);
+    if (r.ok) { flash('Updated.', true); } else { flash(typeof r.data.detail === 'string' ? r.data.detail : 'Update failed.', false); }
+    loadRequests();
+    loadSummary();
+}
+
+async function addNote(id) {
+    const note = prompt('Note for this request:');
+    if (!note) return;
+    const r = await api('PATCH', `/api/v1/sourcing-requests/${id}`, { note });
+    if (r.ok) { flash('Note added.', true); } else { flash('Could not add the note.', false); }
+    loadRequests();
+}
+
+loadSummary();
+loadRequests();
+</script>
+</body>
+</html>
