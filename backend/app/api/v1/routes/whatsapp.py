@@ -147,6 +147,9 @@ async def handle_incoming(
     from_phone = msg.get("from_phone", "")
     text       = (msg.get("text") or "").lower().strip()
     button_id  = msg.get("button_id", "")
+    msg_type   = msg.get("msg_type", "")
+    media_id   = msg.get("media_id")
+    msg_id     = msg.get("msg_id", "")
 
 
     # Record the message first. Meta retries a delivery it thinks failed, and a
@@ -166,6 +169,9 @@ async def handle_incoming(
             from_phone=from_phone,
             text=text,
             button_id=button_id,
+            msg_type=msg_type,
+            media_id=media_id,
+            msg_id=msg_id,
         )
     except Exception as e:
         import traceback
@@ -180,12 +186,13 @@ async def route_incoming_message(
     from_phone: str,
     text:       str,
     button_id:  str,
+    msg_type:   str = "text",
+    media_id:   str = None,
+    msg_id:     str = "",
 ):
-    # TODO POST-LAUNCH: Expand fisher flows
-    # - Image posting for catch evidence and quality verification
+    # TODO POST-LAUNCH:
     # - Logistics coordination with drivers
     # - Multilingual: Swahili menus for coastal fisher communities
-    # Priority: August 2026, after first real fishers onboard
 
     from app.services.inventory_service import get_available_lots
     from app.models.order import Order
@@ -205,9 +212,88 @@ async def route_incoming_message(
 
     # ── ROUTE BY ROLE ─────────────────────────────────────────
     if user_role == "fisher":
+        if msg_type == "image" and media_id:
+            await handle_fisher_catch_photo(db, from_phone, user, media_id, msg_id)
+            return
         await route_fisher_message(db, from_phone, text, button_id, user)
     else:
         await route_buyer_message(db, from_phone, text, button_id, user)
+
+
+async def handle_fisher_catch_photo(
+    db:         Session,
+    from_phone: str,
+    fisher,
+    media_id:   str,
+    msg_id:     str,
+):
+    """
+    A fisher sent a photo via WhatsApp (after logging a catch with
+    *CATCH species weight site*). Attaches it to whichever catch is
+    currently open for them: the draft they're mid-submitting, or —
+    if that's already been accepted into a lot — their most recent
+    lot, so a photo sent a bit late still lands somewhere sensible.
+    Never blocks or changes the catch/lot itself; a failed photo
+    just gets a friendly reply, nothing about the catch is undone.
+    """
+    from app.services.whatsapp_service import send_text, download_whatsapp_media, WhatsAppMediaError
+    from app.services.catch_draft_service import get_latest_open_draft_for_fisher
+    from app.models.inventory_lot import InventoryLot
+    import app.services.image_service as image_service
+    from app.models.catch_image import ImageKind
+    from app.services.image_service import ImageValidationError
+
+    draft = get_latest_open_draft_for_fisher(db, fisher.id)
+    lot = None
+    if not draft:
+        lot = (
+            db.query(InventoryLot)
+            .filter(InventoryLot.source_user_id == fisher.id)
+            .order_by(InventoryLot.created_at.desc())
+            .first()
+        )
+
+    if not draft and not lot:
+        await send_text(
+            from_phone,
+            "📸 Got your photo, but you don't have a catch logged yet.\n\n"
+            "Send *CATCH species weight site* first, then send the photo."
+        )
+        return
+
+    try:
+        data, _mime = await download_whatsapp_media(media_id)
+    except WhatsAppMediaError:
+        await send_text(
+            from_phone,
+            "📸 We received your photo but couldn't download it from WhatsApp. "
+            "Please try sending it again."
+        )
+        return
+
+    try:
+        image_service.process_and_store_image(
+            db, data,
+            draft_id=draft.id if draft else None,
+            lot_id=lot.id if lot else None,
+            kind=ImageKind.CATCH.value,
+            uploaded_by_user_id=fisher.id,
+            channel="whatsapp",
+            whatsapp_message_id=msg_id,
+        )
+    except ImageValidationError as e:
+        await send_text(from_phone, f"📸 That photo couldn't be used: {e}\n\nPlease try another photo.")
+        return
+    except Exception:
+        await send_text(
+            from_phone,
+            "📸 Got your photo but something went wrong saving it. "
+            "Please try again, or contact support: +254707939810"
+        )
+        return
+
+    what = draft.species.title() if draft and draft.species else (lot.species.title() if lot else "your catch")
+    await send_text(from_phone, f"✅ Photo received for {what}. Asante! 🐟")
 
 
 async def route_fisher_message(

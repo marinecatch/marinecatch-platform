@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Species Photos — MarineCatch Admin</title>
+    <link rel="stylesheet" href="/admin/static/css/admin.css">
+    <style>
+        .species-group { margin-bottom:24px; }
+        .species-group h3 { font-size:15px; font-weight:600; margin-bottom:10px; text-transform:capitalize; }
+        .species-photo-grid { display:flex; flex-wrap:wrap; gap:12px; }
+        .species-photo-tile { width:120px; }
+        .species-photo-tile .img-wrap { position:relative; width:120px; height:120px; }
+        .species-photo-tile img { width:100%; height:100%; object-fit:cover; border-radius:6px; border:1px solid var(--border); }
+        .species-photo-tile .primary-badge {
+            position:absolute; top:4px; left:4px; background:#2b6cb0; color:white;
+            font-size:10px; padding:2px 6px; border-radius:10px;
+        }
+        .species-photo-tile .meta { font-size:11px; color:var(--text-light); margin-top:4px; }
+    </style>
+</head>
+<body>
+<div class="layout">
+    <div class="sidebar-overlay" onclick="toggleSidebar()"></div>
+    <aside class="sidebar">
+        <div class="sidebar-header">
+            <div class="sidebar-logo"><img src="/landing/assets/marinecatch%20logo-01.svg" alt="MarineCatch" style="height:24px; vertical-align:middle; margin-right:6px;"> MarineCatch</div>
+            <div class="sidebar-subtitle">Admin Operations Panel</div>
+        </div>
+        <nav class="sidebar-nav">
+            <div class="nav-section">Operations</div>
+            <a href="/admin/pages/dashboard.html" class="nav-item"><span class="icon">📊</span> Dashboard</a>
+            <a href="/admin/pages/orders.html" class="nav-item"><span class="icon">📦</span> Orders</a>
+            <a href="/admin/pages/inventory.html" class="nav-item"><span class="icon">🐟</span> Inventory</a>
+            <div class="nav-section">Finance</div>
+            <a href="/admin/pages/payments.html" class="nav-item"><span class="icon">💳</span> Payments</a>
+            <a href="/admin/pages/payouts.html" class="nav-item"><span class="icon">💚</span> Fisher Payouts</a>
+            <a href="/admin/pages/settlement.html" class="nav-item"><span class="icon">🏦</span> Settlement</a>
+            <div class="nav-section">Growth</div>
+            <a href="/admin/pages/sales.html" class="nav-item"><span class="icon">📈</span> Sales & CRM</a>
+            <a href="/admin/pages/newsletter.html" class="nav-item"><span class="icon">📰</span> Blue Economy Intel</a>
+            <a href="/admin/pages/whatsapp-inbox.html" class="nav-item"><span class="icon">💬</span> WhatsApp Inbox</a>
+            <div class="nav-section">Network</div>
+            <a href="/admin/pages/users.html" class="nav-item"><span class="icon">👥</span> Users</a>
+            <a href="/admin/pages/compliance.html" class="nav-item"><span class="icon">✅</span> Compliance</a>
+            <a href="/admin/pages/species-images.html" class="nav-item active"><span class="icon">📷</span> Species Photos</a>
+            <a href="/admin/pages/logistics.html" class="nav-item"><span class="icon">🚚</span> Logistics</a>
+            <a href="/admin/pages/logistics-network.html" class="nav-item"><span class="icon">🧊</span> Logistics Network</a>
+            <a href="/admin/pages/intelligence.html" class="nav-item"><span class="icon">🌍</span> Intelligence</a>
+            <div class="nav-section">Account</div>
+            <a href="#" class="nav-item" onclick="clearToken()"><span class="icon">🚪</span> Sign Out</a>
+        </nav>
+    </aside>
+
+    <main class="main">
+        <div class="topbar">
+            <div>
+                <div class="page-title">Species Photos</div>
+                <div class="page-subtitle">Catalogue images shown to buyers when a lot has no real catch photo yet</div>
+            </div>
+            <div class="topbar-right">
+                <span class="admin-badge">👤 <span id="admin-name">Admin</span></span>
+            </div>
+        </div>
+
+        <div class="card" style="margin-bottom:20px;">
+            <div class="card-title">Add a catalogue photo</div>
+            <p style="font-size:13px; color:var(--text-light); margin-bottom:14px;">
+                Must be original photography (not stock/scraped images) — this is a standing requirement for this catalogue.
+                These photos are only ever shown as a fallback, clearly labeled "Representative image", and never override a lot's own real photos.
+            </p>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; max-width:640px;">
+                <div class="form-group">
+                    <label class="form-label">Species *</label>
+                    <input type="text" id="si-species" class="form-control" placeholder="e.g. tuna, octopus, red snapper">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Photo file *</label>
+                    <input type="file" id="si-file" class="form-control" accept="image/jpeg,image/png,image/webp">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Credit / photographer (optional)</label>
+                    <input type="text" id="si-credit" class="form-control" placeholder="e.g. MarineCatch field team">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">License note (optional)</label>
+                    <input type="text" id="si-license" class="form-control" placeholder="e.g. Original, MarineCatch-owned">
+                </div>
+                <div class="form-group" style="grid-column:1 / -1;">
+                    <label class="form-label">Alt text (optional)</label>
+                    <input type="text" id="si-alt" class="form-control" placeholder="Short description for accessibility">
+                </div>
+                <div class="form-group" style="grid-column:1 / -1; display:flex; align-items:center; gap:8px;">
+                    <input type="checkbox" id="si-primary" checked style="width:auto;">
+                    <label class="form-label" style="margin:0;">Make this the primary image for this species</label>
+                </div>
+            </div>
+            <div id="si-error" style="display:none; color:#e53e3e; font-size:13px; margin-top:8px;"></div>
+            <div id="si-success" style="display:none; color:#276749; font-size:13px; margin-top:8px;"></div>
+            <button class="btn btn-primary" style="margin-top:12px;" onclick="submitSpeciesImage()">📤 Upload</button>
+        </div>
+
+        <div class="card">
+            <div class="card-title">
+                Catalogue
+                <button class="btn btn-outline btn-sm" onclick="loadSpeciesImages()">🔄</button>
+            </div>
+            <div id="species-images-list">
+                <div class="loading"><div class="spinner"></div>Loading...</div>
+            </div>
+        </div>
+    </main>
+</div>
+
+<script src="/admin/static/js/admin.js"></script>
+<script>
+if (!requireAuth()) throw new Error('Not authenticated');
+showUser();
+
+async function submitSpeciesImage() {
+    const species = document.getElementById('si-species').value.trim();
+    const fileInput = document.getElementById('si-file');
+    const file = fileInput.files[0];
+    const errEl = document.getElementById('si-error');
+    const sucEl = document.getElementById('si-success');
+    errEl.style.display = 'none';
+    sucEl.style.display = 'none';
+
+    if (!species) { errEl.textContent = 'Species is required.'; errEl.style.display = 'block'; return; }
+    if (!file) { errEl.textContent = 'Please choose a photo file.'; errEl.style.display = 'block'; return; }
+
+    const formData = new FormData();
+    formData.append('species', species);
+    formData.append('file', file);
+    formData.append('is_primary', document.getElementById('si-primary').checked ? 'true' : 'false');
+    const credit = document.getElementById('si-credit').value.trim();
+    const license = document.getElementById('si-license').value.trim();
+    const alt = document.getElementById('si-alt').value.trim();
+    if (credit) formData.append('credit', credit);
+    if (license) formData.append('license', license);
+    if (alt) formData.append('alt_text', alt);
+
+    try {
+        const res = await fetch(`${API}/api/v1/images/species-images`, {
+            method: 'POST',
+            headers: { 'Authorization': `Bearer ${getToken()}` },
+            body: formData
+        });
+        if (!res.ok) {
+            const data = await res.json().catch(() => ({}));
+            throw new Error(data.detail || 'Upload failed');
+        }
+        sucEl.textContent = 'Photo added to the catalogue.';
+        sucEl.style.display = 'block';
+        document.getElementById('si-species').value = '';
+        fileInput.value = '';
+        document.getElementById('si-credit').value = '';
+        document.getElementById('si-license').value = '';
+        document.getElementById('si-alt').value = '';
+        loadSpeciesImages();
+    } catch (e) {
+        errEl.textContent = e.message || 'Upload failed.';
+        errEl.style.display = 'block';
+    }
+}
+
+async function loadSpeciesImages() {
+    const container = document.getElementById('species-images-list');
+    container.innerHTML = '<div class="loading"><div class="spinner"></div>Loading...</div>';
+    try {
+        const data = await apiGet('/api/v1/images/species-images');
+        const images = (data && data.images) || [];
+        if (!images.length) {
+            container.innerHTML = '<p style="color:var(--text-light); padding:12px 0;">No catalogue photos yet.</p>';
+            return;
+        }
+        const bySpecies = {};
+        images.forEach(img => {
+            if (!bySpecies[img.species_key]) bySpecies[img.species_key] = [];
+            bySpecies[img.species_key].push(img);
+        });
+        container.innerHTML = Object.keys(bySpecies).sort().map(species => `
+            <div class="species-group">
+                <h3>🐟 ${species.replace(/_/g, ' ')}</h3>
+                <div class="species-photo-grid">
+                    ${bySpecies[species].map(img => `
+                        <div class="species-photo-tile">
+                            <div class="img-wrap">
+                                <img src="${img.url || ''}" alt="${img.alt_text || species}">
+                                ${img.is_primary ? '<div class="primary-badge">⭐ Primary</div>' : ''}
+                            </div>
+                            <div class="meta">${img.credit || ''}</div>
+                            <button class="btn btn-danger btn-sm" style="width:100%; margin-top:4px; font-size:11px;" onclick="deleteSpeciesImage(${img.id})">🗑️ Delete</button>
+                        </div>
+                    `).join('')}
+                </div>
+            </div>
+        `).join('');
+    } catch (e) {
+        container.innerHTML = '<p style="color:var(--text-light); padding:12px 0;">Could not load catalogue photos.</p>';
+    }
+}
+
+async function deleteSpeciesImage(imageId) {
+    if (!confirm('Delete this catalogue photo? This cannot be undone.')) return;
+    try {
+        const res = await fetch(`${API}/api/v1/images/species-images/${imageId}`, {
+            method: 'DELETE',
+            headers: { 'Authorization': `Bearer ${getToken()}` }
+        });
+        if (!res.ok) throw new Error();
+        loadSpeciesImages();
+    } catch (e) {
+        alert('Could not delete this photo.');
+    }
+}
+
+loadSpeciesImages();
+</script>
+</body>
+</html>

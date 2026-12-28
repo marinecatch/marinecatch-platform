@@ -157,6 +157,46 @@ async def send_template(phone: str, name: str, language: str, params: list) -> d
         return response.json()
 
 
+# ── RECEIVE MEDIA (catch/quality photos sent via WhatsApp) ────────
+
+class WhatsAppMediaError(Exception):
+    """Raised when a media_id can't be resolved to actual image bytes."""
+    pass
+
+
+async def download_whatsapp_media(media_id: str) -> tuple:
+    """
+    Two-step fetch, per Meta's Cloud API: the webhook only gives us a
+    media_id, never the bytes or a durable URL. Step 1 exchanges that
+    id for a short-lived download URL; step 2 fetches the bytes from
+    that URL, authenticated the same way as any other Graph API call.
+    Returns (data: bytes, mime_type: str).
+    """
+    meta_url = f"https://graph.facebook.com/{settings.WHATSAPP_API_VERSION}/{media_id}"
+    async with httpx.AsyncClient() as client:
+        meta_resp = await client.get(
+            meta_url,
+            headers={"Authorization": f"Bearer {settings.WHATSAPP_TOKEN}"},
+            timeout=30.0,
+        )
+        if meta_resp.status_code != 200:
+            raise WhatsAppMediaError(f"Could not resolve media {media_id}: {meta_resp.status_code}")
+        meta = meta_resp.json()
+        download_url = meta.get("url")
+        mime_type = meta.get("mime_type", "image/jpeg")
+        if not download_url:
+            raise WhatsAppMediaError(f"No download URL returned for media {media_id}")
+
+        file_resp = await client.get(
+            download_url,
+            headers={"Authorization": f"Bearer {settings.WHATSAPP_TOKEN}"},
+            timeout=30.0,
+        )
+        if file_resp.status_code != 200:
+            raise WhatsAppMediaError(f"Could not download media {media_id}: {file_resp.status_code}")
+        return file_resp.content, mime_type
+
+
 # ── SEND INTERACTIVE MENU ─────────────────────────────────────────
 
 async def send_menu(
@@ -428,6 +468,9 @@ def parse_incoming_message(webhook_data: dict) -> dict:
             "button_id":  None,
             "list_id":    None,
             "referral":   extract_referral(msg),
+            "media_id":   None,
+            "mime_type":  None,
+            "caption":    None,
         }
 
         if msg_type == "text":
@@ -442,6 +485,16 @@ def parse_incoming_message(webhook_data: dict) -> dict:
             elif itype == "list_reply":
                 result["list_id"] = interactive.get("list_reply", {}).get("id")
                 result["text"]    = interactive.get("list_reply", {}).get("title")
+
+        elif msg_type == "image":
+            # Catch-evidence photos sent as a normal WhatsApp image message
+            # (with or without a caption). The media itself isn't in this
+            # payload — just a media_id we fetch separately, since Meta
+            # only hosts it for a limited time.
+            image = msg.get("image", {})
+            result["media_id"]  = image.get("id")
+            result["mime_type"] = image.get("mime_type")
+            result["caption"]   = image.get("caption")
 
         return result
 

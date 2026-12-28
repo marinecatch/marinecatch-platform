@@ -107,6 +107,25 @@ def get_pending_draft_for_fisher(
     ).order_by(CatchDraft.created_at.desc()).first()
 
 
+def get_latest_open_draft_for_fisher(
+    db: Session, fisher_id: int
+) -> Optional[CatchDraft]:
+    """
+    Get the fisher's most recent not-yet-decided draft — any stage
+    before acceptance or rejection. Used to attach a WhatsApp photo
+    sent after "CATCH ..." to the right draft, however far along it
+    is (still pricing it, already submitted, or mid-inspection).
+    """
+    return db.query(CatchDraft).filter(
+        CatchDraft.fisher_id == fisher_id,
+        CatchDraft.status.in_([
+            CatchDraftStatus.AWAITING_PRICE,
+            CatchDraftStatus.SUBMITTED,
+            CatchDraftStatus.UNDER_INSPECTION,
+        ]),
+    ).order_by(CatchDraft.created_at.desc()).first()
+
+
 def accept_draft_and_create_lot(
     db:                   Session,
     draft_id:             int,

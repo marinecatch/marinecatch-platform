@@ -55,7 +55,7 @@ class Settings(BaseSettings):
     AT_USERNAME:       str = "sandbox"
     AT_USSD_SHORTCODE: str = "*384*71253#"
 
-        # Media storage (catch photos, catalogue images) — S3-compatible
+    # Media storage (catch photos, catalogue images) — S3-compatible
     # object storage (Cloudflare R2; AWS S3+CloudFront was planned
     # originally but blocked by an AWS account-verification hold, so
     # this points at R2 instead — same backend-controlled upload path,

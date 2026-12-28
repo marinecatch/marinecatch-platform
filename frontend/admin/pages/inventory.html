@@ -34,6 +34,7 @@
             <div class="nav-section">Network</div>
             <a href="/admin/pages/users.html" class="nav-item"><span class="icon">👥</span> Users</a>
             <a href="/admin/pages/compliance.html" class="nav-item"><span class="icon">✅</span> Compliance</a>
+            <a href="/admin/pages/species-images.html" class="nav-item"><span class="icon">📷</span> Species Photos</a>
             <a href="/admin/pages/logistics.html" class="nav-item"><span class="icon">🚚</span> Logistics</a>
             <a href="/admin/pages/logistics-network.html" class="nav-item"><span class="icon">🧊</span> Logistics Network</a>
             <a href="/admin/pages/intelligence.html" class="nav-item"><span class="icon">🌍</span> Intelligence</a>
@@ -354,7 +355,7 @@
                 </div>
             </div>
         </div>
-                <!-- BATCH RECORD MODAL -->
+        <!-- BATCH RECORD MODAL -->
         <div id="batch-record-modal" style="display:none; position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(0,0,0,0.5); z-index:1100; align-items:flex-start; justify-content:center; overflow:auto;">
             <div style="background:white; border-radius:8px; padding:24px; width:760px; max-width:95%; margin:30px 0;">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
@@ -362,6 +363,29 @@
                     <button class="btn btn-outline btn-sm" onclick="closeBatchRecord()">Close</button>
                 </div>
                 <div id="br-body" style="font-size:14px;">Loading…</div>
+            </div>
+        </div>
+
+        <div id="photo-manage-modal" style="display:none; position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(0,0,0,0.5); z-index:1000; align-items:center; justify-content:center;">
+            <div style="background:white; border-radius:8px; padding:24px; width:520px; max-width:92%; max-height:85vh; overflow-y:auto;">
+                <h3 style="margin-bottom:16px;">Manage Photos — <span id="pm-lot-number"></span></h3>
+
+                <div id="pm-grid" style="display:flex; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
+                    <div class="empty">Loading...</div>
+                </div>
+
+                <div style="border-top:1px solid #f7fafc; padding-top:16px;">
+                    <label class="form-label">Add photos (admin upload — e.g. inspection evidence)</label>
+                    <input type="file" id="pm-upload-input" accept="image/jpeg,image/png,image/webp" multiple style="display:none" onchange="submitPhotoUpload()">
+                    <button class="btn btn-outline btn-sm" onclick="document.getElementById('pm-upload-input').click()">📤 Upload Photos</button>
+                    <span id="pm-upload-status" style="font-size:12px; color:#718096; margin-left:8px;"></span>
+                </div>
+
+                <div id="pm-error" style="display:none; color:#e53e3e; font-size:13px; margin-top:12px;"></div>
+
+                <div style="display:flex; justify-content:flex-end; margin-top:20px;">
+                    <button class="btn btn-outline" onclick="closePhotoManage()">Close</button>
+                </div>
             </div>
         </div>
     </main>
@@ -818,6 +842,7 @@ function openLotManage(lot) {
         buttons.push(`<button class="btn btn-outline btn-sm" onclick="doLotAction('mark_reserved')">🔒 Mark Reserved</button>`);
     }
     buttons.push(`<button class="btn btn-outline btn-sm" onclick="togglePartialSale()">📉 Report Partial Sale (sold outside platform)</button>`);
+    buttons.push(`<button class="btn btn-outline btn-sm" onclick="openPhotoManage(currentManageLot)">📷 Manage Photos</button>`);
     buttons.push(`<button class="btn btn-danger btn-sm" onclick="confirmSpoilage()">⚠️ Report Spoilage</button>`);
 
     document.getElementById('manage-actions').innerHTML = buttons.join('');
@@ -1006,6 +1031,114 @@ async function exportBatchCsv() {
 function closeLotManage() {
     document.getElementById('lot-manage-modal').style.display = 'none';
     currentManageLot = null;
+}
+
+// ── PHOTO MANAGEMENT ──────────────────────────────────────────────
+let currentPhotoManageLotId = null;
+
+function openPhotoManage(lot) {
+    currentPhotoManageLotId = lot.id;
+    document.getElementById('pm-lot-number').textContent = lot.lot_number;
+    document.getElementById('pm-error').style.display = 'none';
+    document.getElementById('pm-upload-status').textContent = '';
+    document.getElementById('photo-manage-modal').style.display = 'flex';
+    loadPhotoManageGrid();
+}
+
+function closePhotoManage() {
+    document.getElementById('photo-manage-modal').style.display = 'none';
+    currentPhotoManageLotId = null;
+}
+
+function pmShowError(msg) {
+    const el = document.getElementById('pm-error');
+    el.textContent = msg;
+    el.style.display = 'block';
+}
+
+async function loadPhotoManageGrid() {
+    const grid = document.getElementById('pm-grid');
+    grid.innerHTML = '<div class="empty">Loading...</div>';
+    try {
+        const data = await apiGet(`/api/v1/images/lots/${currentPhotoManageLotId}`);
+        const images = (data && data.images) || [];
+        if (!images.length) {
+            grid.innerHTML = '<div class="empty" style="padding:12px 0;">No photos on this lot yet.</div>';
+            return;
+        }
+        grid.innerHTML = images.map(img => `
+            <div style="width:110px;">
+                <div style="position:relative; width:110px; height:110px;">
+                    <img src="${img.thumb_url || img.medium_url}" style="width:100%; height:100%; object-fit:cover; border-radius:6px; border:1px solid #e2e8f0;" alt="catch photo">
+                    ${img.is_primary ? '<div style="position:absolute; top:4px; left:4px; background:#2b6cb0; color:white; font-size:10px; padding:2px 6px; border-radius:10px;">⭐ Primary</div>' : ''}
+                    ${img.verified ? '<div style="position:absolute; bottom:4px; right:4px; background:rgba(39,103,73,0.9); color:white; font-size:10px; padding:2px 6px; border-radius:10px;">✓</div>' : ''}
+                </div>
+                <div style="display:flex; gap:4px; margin-top:6px;">
+                    ${!img.is_primary ? `<button class="btn btn-outline btn-sm" style="flex:1; font-size:11px; padding:4px;" onclick="setPrimaryPhoto('${img.id}')">Set primary</button>` : ''}
+                    <button class="btn btn-danger btn-sm" style="font-size:11px; padding:4px 8px;" onclick="deletePhotoAdmin('${img.id}')">🗑️</button>
+                </div>
+            </div>
+        `).join('');
+    } catch (e) {
+        pmShowError('Failed to load photos.');
+    }
+}
+
+async function setPrimaryPhoto(imageId) {
+    try {
+        const formData = new FormData();
+        formData.append('is_primary', 'true');
+        const res = await fetch(`${API}/api/v1/images/${imageId}`, {
+            method: 'PATCH',
+            headers: { 'Authorization': `Bearer ${getToken()}` },
+            body: formData
+        });
+        if (!res.ok) throw new Error();
+        loadPhotoManageGrid();
+    } catch (e) {
+        pmShowError('Could not set this photo as primary.');
+    }
+}
+
+async function deletePhotoAdmin(imageId) {
+    if (!confirm('Delete this photo? This cannot be undone.')) return;
+    try {
+        const res = await fetch(`${API}/api/v1/images/${imageId}`, {
+            method: 'DELETE',
+            headers: { 'Authorization': `Bearer ${getToken()}` }
+        });
+        if (!res.ok) throw new Error();
+        loadPhotoManageGrid();
+    } catch (e) {
+        pmShowError('Could not delete this photo.');
+    }
+}
+
+async function submitPhotoUpload() {
+    const input = document.getElementById('pm-upload-input');
+    const files = Array.from(input.files || []);
+    if (!files.length) return;
+    const statusEl = document.getElementById('pm-upload-status');
+    statusEl.textContent = 'Uploading...';
+    const formData = new FormData();
+    files.forEach(f => formData.append('files', f));
+    try {
+        const res = await fetch(`${API}/api/v1/images/lots/${currentPhotoManageLotId}`, {
+            method: 'POST',
+            headers: { 'Authorization': `Bearer ${getToken()}` },
+            body: formData
+        });
+        if (!res.ok) {
+            const data = await res.json().catch(() => ({}));
+            throw new Error(data.detail || 'Upload failed');
+        }
+        statusEl.textContent = 'Uploaded.';
+        input.value = '';
+        loadPhotoManageGrid();
+    } catch (e) {
+        statusEl.textContent = '';
+        pmShowError(e.message || 'Could not upload photos.');
+    }
 }
 
 function togglePartialSale() {

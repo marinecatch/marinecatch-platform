@@ -85,6 +85,19 @@
         .lot-price { text-align:right; }
         .lot-price .price { font-size:20px; font-weight:700; color:#2b6cb0; }
         .lot-price .avail { font-size:12px; color:#718096; }
+        .lot-thumb-wrap { position:relative; flex-shrink:0; width:72px; height:72px; }
+        .lot-thumb { width:72px; height:72px; border-radius:8px; object-fit:cover; border:1px solid #e2e8f0; cursor:pointer; display:block; background:#f7fafc; }
+        .lot-thumb-placeholder {
+            width:72px; height:72px; border-radius:8px; border:1px solid #e2e8f0; background:#f7fafc;
+            display:flex; align-items:center; justify-content:center; font-size:28px; flex-shrink:0;
+        }
+        .lot-thumb-count {
+            position:absolute; bottom:2px; right:2px; background:rgba(0,0,0,0.65); color:white;
+            font-size:10px; padding:1px 5px; border-radius:10px; line-height:1.4;
+        }
+        .lot-thumb-caption { font-size:10px; color:#a0aec0; text-align:center; margin-top:2px; width:72px; }
+        .gallery-grid { display:flex; flex-wrap:wrap; gap:10px; }
+        .gallery-grid img { width:120px; height:120px; object-fit:cover; border-radius:8px; border:1px solid #e2e8f0; }
         .timeline { display:flex; flex-direction:column; gap:0; margin:16px 0; }
         .timeline-step { display:flex; align-items:flex-start; gap:12px; padding-bottom:16px; position:relative; }
         .timeline-step:not(:last-child)::before { content:''; position:absolute; left:9px; top:22px; bottom:-4px; width:2px; background:#e2e8f0; }
@@ -527,6 +540,16 @@
         <div class="modal-actions" style="margin-top:16px;">
             <button class="btn btn-outline" onclick="closeDetailModal()">Close</button>
             <button id="detail-cancel-btn" class="btn btn-danger" style="display:none" onclick="cancelCurrentOrder()">Cancel Order</button>
+        </div>
+    </div>
+</div>
+
+<div id="photo-modal" class="modal">
+    <div class="modal-box" style="width:560px;">
+        <h3 style="margin-bottom:16px;" id="photo-modal-title">Catch Photos</h3>
+        <div id="photo-modal-content"><div class="empty">Loading...</div></div>
+        <div class="modal-actions" style="margin-top:16px;">
+            <button class="btn btn-outline" onclick="closePhotoModal()">Close</button>
         </div>
     </div>
 </div>
@@ -977,6 +1000,57 @@ function showTab(tab) {
     if (tab === 'invoices') loadInvoices();
 }
 
+// ── LOT PHOTOS ────────────────────────────────────────────────────
+// Prefers the lot's own real catch photo; falls back to a central
+// species catalogue image (labeled "Representative image" so buyers
+// know it isn't the actual lot); falls back to a plain placeholder
+// tile if neither exists. image_source/primary_image/image_count
+// all come pre-computed from the backend's lot_image_payload().
+function renderLotThumb(lot) {
+    const img = lot.primary_image;
+    if (!img || !img.thumb_url) {
+        return `<div class="lot-thumb-placeholder" title="No photo yet">🐟</div>`;
+    }
+    const caption = lot.image_source === 'catalogue'
+        ? `<div class="lot-thumb-caption">Representative image</div>` : '';
+    const badge = (lot.image_count || 0) > 1
+        ? `<div class="lot-thumb-count">📷 ${lot.image_count}</div>` : '';
+    return `
+        <div>
+            <div class="lot-thumb-wrap">
+                <img class="lot-thumb" src="${img.thumb_url}" loading="lazy" alt="${lot.species} catch photo"
+                     onclick="openLotPhotos(${lot.id}, '${lot.species}')"
+                     onerror="this.closest('.lot-thumb-wrap').outerHTML='<div class=\\'lot-thumb-placeholder\\'>🐟</div>'">
+                ${badge}
+            </div>
+            ${caption}
+        </div>
+    `;
+}
+
+async function openLotPhotos(lotId, species) {
+    const modal   = document.getElementById('photo-modal');
+    const content = document.getElementById('photo-modal-content');
+    document.getElementById('photo-modal-title').textContent =
+        `${species.charAt(0).toUpperCase() + species.slice(1)} — Catch Photos`;
+    content.innerHTML = '<div class="empty">Loading...</div>';
+    modal.style.display = 'flex';
+    try {
+        const res  = await fetch(`${API}/api/v1/images/lots/${lotId}`);
+        const data = await res.json();
+        const images = (data.images || []).filter(i => i.medium_url);
+        content.innerHTML = images.length
+            ? `<div class="gallery-grid">${images.map(i => `<img src="${i.medium_url}" loading="lazy" alt="catch photo">`).join('')}</div>`
+            : '<div class="empty">No photos for this lot yet.</div>';
+    } catch (e) {
+        content.innerHTML = '<div class="empty">Could not load photos.</div>';
+    }
+}
+
+function closePhotoModal() {
+    document.getElementById('photo-modal').style.display = 'none';
+}
+
 // ── INVENTORY ─────────────────────────────────────────────────────
 async function loadInventory() {
     const speciesRaw = document.getElementById('f-species').value.trim();
@@ -1000,6 +1074,7 @@ async function loadInventory() {
 
         document.getElementById('inventory-list').innerHTML = lots.map(lot => `
             <div class="lot-card">
+                ${renderLotThumb(lot)}
                 <div class="lot-info">
                     <h4>🐟 ${lot.species.charAt(0).toUpperCase() + lot.species.slice(1)}</h4>
                     <p>📍 ${lot.landing_site.charAt(0).toUpperCase() + lot.landing_site.slice(1)} &nbsp;|&nbsp; 

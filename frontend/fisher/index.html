@@ -78,6 +78,13 @@
             table { font-size:12px; }
             th, td { padding:8px 6px; }
         }
+        .photo-thumb { position:relative; width:72px; height:72px; border-radius:6px; overflow:hidden; border:1px solid #e2e8f0; }
+        .photo-thumb img { width:100%; height:100%; object-fit:cover; display:block; }
+        .photo-thumb .remove-btn {
+            position:absolute; top:2px; right:2px; width:20px; height:20px; border-radius:50%;
+            background:rgba(0,0,0,0.6); color:white; border:none; font-size:12px; line-height:20px;
+            text-align:center; cursor:pointer; padding:0;
+        }
     </style>
 </head>
 <body>
@@ -311,6 +318,17 @@
                             <label for="lc-ice-used" class="form-label" style="margin:0;">Ice was used</label>
                         </div>
                     </div>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">Photos (optional) <span style="font-weight:400; color:#a0aec0; font-size:12px;">— buyers trust lots with real photos</span></label>
+                    <input type="file" id="lc-photos" accept="image/jpeg,image/png,image/webp" multiple
+                           style="display:none" onchange="handleLcPhotoSelect(event)">
+                    <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('lc-photos').click()">
+                        📷 Add photos
+                    </button>
+                    <span id="lc-photo-count" style="font-size:12px; color:#718096; margin-left:8px;"></span>
+                    <div id="lc-photo-previews" style="display:flex; flex-wrap:wrap; gap:8px; margin-top:10px;"></div>
                 </div>
 
                 <div id="lc-error" class="error"></div>
@@ -822,6 +840,74 @@ function toggleCatchDetails() {
         : '➕ Add catch details (gear, vessel, crew) — optional, helps traceability';
 }
 
+// ── LOG CATCH PHOTOS ──────────────────────────────────────────────
+// Photos are optional and never block lot creation: the lot is created
+// first, then photos (if any) are uploaded against its lot_id. If the
+// photo upload fails for any reason, the catch itself has already been
+// logged successfully — we just tell the fisher the photos didn't go
+// through and they can add them later from "My Lots".
+const MAX_LC_PHOTOS = 6;
+let lcPhotoFiles = [];
+
+function handleLcPhotoSelect(event) {
+    const picked = Array.from(event.target.files || []);
+    event.target.value = ''; // allow picking the same file again later
+    for (const f of picked) {
+        if (lcPhotoFiles.length >= MAX_LC_PHOTOS) break;
+        lcPhotoFiles.push(f);
+    }
+    renderLcPhotoPreviews();
+}
+
+function removeLcPhoto(index) {
+    lcPhotoFiles.splice(index, 1);
+    renderLcPhotoPreviews();
+}
+
+function renderLcPhotoPreviews() {
+    const wrap = document.getElementById('lc-photo-previews');
+    wrap.innerHTML = '';
+    lcPhotoFiles.forEach((file, i) => {
+        const url = URL.createObjectURL(file);
+        const tile = document.createElement('div');
+        tile.className = 'photo-thumb';
+        tile.innerHTML = `<img src="${url}" alt="catch photo"><button type="button" class="remove-btn" onclick="removeLcPhoto(${i})">×</button>`;
+        wrap.appendChild(tile);
+    });
+    const countEl = document.getElementById('lc-photo-count');
+    countEl.textContent = lcPhotoFiles.length
+        ? `${lcPhotoFiles.length}/${MAX_LC_PHOTOS} selected`
+        : '';
+}
+
+function resetLcPhotos() {
+    lcPhotoFiles = [];
+    renderLcPhotoPreviews();
+}
+
+async function uploadLcPhotos(lotId) {
+    if (!lcPhotoFiles.length) return;
+    const formData = new FormData();
+    lcPhotoFiles.forEach(f => formData.append('files', f));
+    try {
+        const res = await fetch(`${API}/api/v1/images/lots/${lotId}`, {
+            method: 'POST',
+            headers: { 'Authorization': `Bearer ${token}` },
+            body: formData
+        });
+        if (!res.ok) {
+            const data = await res.json().catch(() => ({}));
+            console.warn('Photo upload failed:', data.detail || res.status);
+            const sucEl = document.getElementById('lc-success');
+            sucEl.textContent += ' (photos did not upload — you can add them later from My Lots)';
+        }
+    } catch (e) {
+        console.warn('Photo upload network error:', e);
+        const sucEl = document.getElementById('lc-success');
+        sucEl.textContent += ' (photos did not upload — you can add them later from My Lots)';
+    }
+}
+
 async function logCatch() {
     // The species/site fields are now free-entry comboboxes (datalist),
     // so normalize whatever the fisher picked or typed into a clean,
@@ -913,6 +999,12 @@ async function logCatch() {
                 // Silently skip — ESG logging is supplementary, lot creation already succeeded
             }
 
+            // Photos (if any were picked) upload against the new lot's id.
+            // Non-blocking — the catch is already logged either way.
+            if (lcPhotoFiles.length) {
+                await uploadLcPhotos(data.id);
+            }
+
             document.getElementById('lc-weight').value = '';
             document.getElementById('lc-price').value  = '';
             document.getElementById('lc-notes').value  = '';
@@ -923,6 +1015,7 @@ async function logCatch() {
             document.getElementById('lc-female-crew').value = '';
             document.getElementById('lc-temp').value        = '';
             document.getElementById('lc-ice-used').checked  = false;
+            resetLcPhotos();
 
             loadMyLots();
         } else {

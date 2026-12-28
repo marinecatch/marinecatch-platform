@@ -33,6 +33,17 @@
         .footer { text-align:center; padding:24px; font-size:12px; color:#a0aec0; }
         .badge-iuu { display:inline-block; padding:3px 10px; border-radius:20px; font-size:11px; font-weight:700; background:#c6f6d5; color:#276749; text-transform:uppercase; margin-top:6px; }
         .badge-iuu.flagged { background:#fed7d7; color:#822727; }
+        .photo-gallery { display:flex; flex-wrap:wrap; gap:10px; }
+        .photo-tile { position:relative; width:110px; height:110px; }
+        .photo-tile img { width:100%; height:100%; object-fit:cover; border-radius:8px; border:1px solid #e2e8f0; cursor:pointer; display:block; }
+        .photo-verified {
+            position:absolute; bottom:4px; right:4px; background:rgba(39,103,73,0.9); color:white;
+            font-size:10px; font-weight:600; padding:2px 6px; border-radius:10px;
+        }
+        .photo-caption { font-size:12px; color:#a0aec0; margin-top:10px; }
+        .lightbox { display:none; position:fixed; inset:0; background:rgba(0,0,0,0.85); z-index:2000; align-items:center; justify-content:center; padding:20px; }
+        .lightbox img { max-width:100%; max-height:90vh; border-radius:8px; }
+        .lightbox.open { display:flex; }
     </style>
 </head>
 <body>
@@ -48,6 +59,10 @@
     <div class="footer">
         Traceability data verified against MarineCatch Africa's operational records.<br>
         Kwale County, Kenya · marinecatchafrica.com
+    </div>
+
+    <div class="lightbox" id="lightbox" onclick="closeLightbox()">
+        <img id="lightbox-img" src="" alt="catch photo">
     </div>
 
 <script>
@@ -86,6 +101,48 @@ async function loadTrace() {
     } catch (e) {
         container.innerHTML = '<div class="card"><div class="empty">Unable to load traceability record. Please try again shortly.</div></div>';
     }
+}
+
+function renderPhotoCard(lot) {
+    const images = (lot.images || []).filter(i => i.medium_url);
+    if (images.length) {
+        return `
+        <div class="card">
+            <div class="section-title">Catch Photos</div>
+            <div class="photo-gallery">
+                ${images.map(i => `
+                    <div class="photo-tile">
+                        <img src="${i.thumb_url || i.medium_url}" loading="lazy" alt="catch photo"
+                             onclick="openLightbox('${i.medium_url}')">
+                        ${i.verified ? '<div class="photo-verified">✓ Verified</div>' : ''}
+                    </div>
+                `).join('')}
+            </div>
+        </div>`;
+    }
+    // No real catch photos yet — fall back to the species catalogue image,
+    // clearly labeled so no one mistakes it for an actual photo of this lot.
+    if (lot.primary_image && lot.primary_image.medium_url && lot.image_source === 'catalogue') {
+        return `
+        <div class="card">
+            <div class="section-title">Catch Photos</div>
+            <div class="photo-tile" style="width:140px; height:140px;">
+                <img src="${lot.primary_image.medium_url}" loading="lazy" alt="representative species photo"
+                     onclick="openLightbox('${lot.primary_image.medium_url}')">
+            </div>
+            <div class="photo-caption">Representative species image — not an actual photo of this catch</div>
+        </div>`;
+    }
+    return '';
+}
+
+function openLightbox(url) {
+    document.getElementById('lightbox-img').src = url;
+    document.getElementById('lightbox').classList.add('open');
+}
+
+function closeLightbox() {
+    document.getElementById('lightbox').classList.remove('open');
 }
 
 function render(lot, code) {
@@ -147,6 +204,8 @@ function render(lot, code) {
                 <span class="badge-iuu ${flagged ? 'flagged' : ''}">${flagged ? 'IUU Risk Flagged' : 'No IUU Risk Flagged'}</span>
             </div>
         </div>
+
+        ${renderPhotoCard(lot)}
 
         <div class="card">
             <div class="section-title">Chain of Custody</div>

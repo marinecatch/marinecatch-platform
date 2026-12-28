@@ -74,6 +74,7 @@ def _s3_client():
         kwargs["aws_secret_access_key"] = settings.MEDIA_S3_SECRET_ACCESS_KEY
     return boto3.client("s3", **kwargs)
 
+
 def build_url(storage_key: Optional[str]) -> Optional[str]:
     if not storage_key or not settings.MEDIA_CDN_BASE_URL:
         return None
