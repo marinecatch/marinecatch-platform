@@ -38,12 +38,16 @@ class FakeSS:
         return real.analysis_from(req)
 
 
+async def _record(alerts, kind, summary, phone):
+    alerts.append((kind, summary, phone))
+
+
 def lot(kg=30, species="squid"):
     return NS(available_kg=kg, grade="A", condition="fresh", landing_site="kinondo",
               lot_number="LOT-1", species=species)
 
 
-def run(text, lots=None, ss=None, user=None):
+def run(text, lots=None, ss=None, user=None, alerts=None):
     sent = []
 
     async def send(phone, msg):
@@ -53,7 +57,9 @@ def run(text, lots=None, ss=None, user=None):
     handled = asyncio.run(buyer_chat.handle_free_text(
         None, "254700000000", text.lower(), user, send,
         lambda db, species=None, limit=50: (lots or {}).get(species, []),
-        lambda db, u, l: "KES 900/kg", ss))
+        lambda db, u, l: "KES 900/kg", ss,
+        notify=(None if alerts is None else
+                (lambda kind, summary, phone: _record(alerts, kind, summary, phone)))))
     return handled, sent, ss
 
 
@@ -128,6 +134,50 @@ class Chat(unittest.TestCase):
         text = sent[0].lower()
         for bad in ("kes", "tomorrow", "days", "hours"):
             self.assertNotIn(bad, text)
+
+
+class Alerts(unittest.TestCase):
+    def test_new_request_alerts_staff_once(self):
+        alerts = []
+        run("Do you have octopus?", alerts=alerts)
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0][0], "sourcing")
+        self.assertIn("octopus", alerts[0][1])
+
+    def test_update_to_existing_request_does_not_alert(self):
+        class Repeat(FakeSS):
+            def record_request(self, *a, **k):
+                req, _ = super().record_request(*a, **k)
+                return req, False
+        alerts = []
+        run("Do you have octopus?", ss=Repeat(), alerts=alerts)
+        self.assertEqual(alerts, [])
+
+    def test_human_and_delivery_query_alert(self):
+        alerts = []
+        run("I want to speak to a human", alerts=alerts)
+        run("How much is delivery to Kiambu?", alerts=alerts)
+        self.assertEqual([a[0] for a in alerts], ["human_request", "delivery_query"])
+
+    def test_faq_and_stock_answers_do_not_alert(self):
+        alerts = []
+        run("Where are you based?", alerts=alerts)
+        run("do you have squid", lots={"squid": [lot(30)]}, alerts=alerts)
+        self.assertEqual(alerts, [])
+
+    def test_alert_failure_never_blocks_the_reply(self):
+        async def boom(kind, summary, phone):
+            raise RuntimeError("down")
+        sent = []
+
+        async def send(phone, msg):
+            sent.append(msg)
+        import asyncio
+        handled = asyncio.run(buyer_chat.handle_free_text(
+            None, "254700000000", "do you have octopus", None, send,
+            lambda db, species=None, limit=50: [], lambda *a: "", FakeSS(), notify=boom))
+        self.assertTrue(handled)
+        self.assertEqual(len(sent), 1)
 
 
 if __name__ == "__main__":

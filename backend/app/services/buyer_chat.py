@@ -25,20 +25,34 @@ def _ask_for(missing):
     return "\n\nTo help us, please reply with: " + ", ".join(missing) + "."
 
 
-async def handle_free_text(db, phone, text, user, send, get_lots, price_line, ss):
+async def _alert(notify, req, created, kind, ss):
+    """Tell staff about a NEW request (not about an update to an old one)."""
+    if notify is None or not created:
+        return
+    try:
+        await notify(kind, faq.summary(ss.analysis_from(req)), req.phone_number
+                     if hasattr(req, "phone_number") else "")
+    except Exception as e:
+        print(f"staff alert hook failed: {e}")
+
+
+async def handle_free_text(db, phone, text, user, send, get_lots, price_line, ss,
+                           notify=None):
     """Returns True when the message was handled here."""
     a = faq.analyze(text)
     intent = faq.faq_intent(text)
 
     # A person asked for a person
     if intent == "human":
-        ss.record_request(db, phone, "human_request", a, text, user)
+        req, created = ss.record_request(db, phone, "human_request", a, text, user)
+        await _alert(notify, req, created, "human_request", ss)
         await send(phone, faq.FAQ_TEXT["human"])
         return True
 
     # A fish named in a request or question
     if a.species_key and a.looks_like_request:
-        await _species_request(db, phone, text, user, a, send, get_lots, price_line, ss)
+        await _species_request(db, phone, text, user, a, send, get_lots,
+                               price_line, ss, notify)
         return True
 
     # Approved answers
@@ -46,7 +60,8 @@ async def handle_free_text(db, phone, text, user, send, get_lots, price_line, ss
         if intent == "delivery" and a.town and a.town not in QUOTED_TOWNS \
                 and a.town != "nairobi":
             # A town or area we cannot quote from the list: the team confirms
-            ss.record_request(db, phone, "delivery_query", a, text, user)
+            req, created = ss.record_request(db, phone, "delivery_query", a, text, user)
+            await _alert(notify, req, created, "delivery_query", ss)
         await send(phone, faq.faq_answer(intent, text))
         return True
 
@@ -65,12 +80,14 @@ async def handle_free_text(db, phone, text, user, send, get_lots, price_line, ss
     return False
 
 
-async def _species_request(db, phone, text, user, a, send, get_lots, price_line, ss):
+async def _species_request(db, phone, text, user, a, send, get_lots, price_line, ss,
+                           notify=None):
     key = a.species_key
     name = (a.species_text or key).title()
 
     if key == "kamba":
-        ss.record_request(db, phone, "sourcing", a, text, user)
+        req, created = ss.record_request(db, phone, "sourcing", a, text, user)
+        await _alert(notify, req, created, "sourcing", ss)
         await send(phone, "Kamba can mean prawns or lobster. Which one do you "
                           "want? Reply PRAWNS or LOBSTER, with how many kg and "
                           "your town.")
@@ -91,7 +108,8 @@ async def _species_request(db, phone, text, user, a, send, get_lots, price_line,
             lines.append(f"\nTo order: type *ORDER {key} "
                          f"{int(a.quantity_kg) if a.quantity_kg else 20}*")
         else:
-            req, _ = ss.record_request(db, phone, "sourcing", a, text, user)
+            req, created = ss.record_request(db, phone, "sourcing", a, text, user)
+            await _alert(notify, req, created, "sourcing", ss)
             if short:
                 lines.append(f"\nWe have {total:g}kg listed. For the rest, our "
                              "team will check sourcing and reply here "
@@ -103,6 +121,7 @@ async def _species_request(db, phone, text, user, a, send, get_lots, price_line,
         return
 
     req, created = ss.record_request(db, phone, "sourcing", a, text, user)
+    await _alert(notify, req, created, "sourcing", ss)
     head = (f"Thanks. {name} is not listed right now, so I've recorded your "
             "request for our team.\n\n"
             "I can't confirm availability, price or delivery time yet. Our "

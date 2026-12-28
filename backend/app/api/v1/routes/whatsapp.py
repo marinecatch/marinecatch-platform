@@ -741,14 +741,14 @@ async def route_buyer_message(
                         "Sorry, we couldn't complete your order right now.\n"
                         "Our team will contact you shortly.\n\n"
                         f"Ref: {lot.lot_number}\n"
-                        "Call: +254798169857\n"
+                        "Call: +254707939810\n"
                         "MarineCatch Africa 🐟")
             except Exception as e:
                 await send_text(from_phone,
                     "Sorry, we couldn't complete your order right now.\n"
                     "Our team will contact you shortly.\n\n"
                     f"Ref: {lot.lot_number}\n"
-                    "Call: +254798169857\n"
+                    "Call: +254707939810\n"
                     "Email: sales@marinecatchafrica.com\n"
                     "MarineCatch Africa 🐟")
             return
@@ -808,10 +808,11 @@ async def route_buyer_message(
     # request for the team when we do not hold it. Anything else goes on to
     # the AI fallback below.
     try:
-        from app.services import buyer_chat, sourcing_service
+        from app.services import buyer_chat, sourcing_service, staff_alert
         if await buyer_chat.handle_free_text(
                 db, from_phone, text, user, send_text, get_available_lots,
-                whatsapp_pricing.price_line, sourcing_service):
+                whatsapp_pricing.price_line, sourcing_service,
+                notify=staff_alert.notify_new_request):
             return
     except Exception as e:
         db.rollback()

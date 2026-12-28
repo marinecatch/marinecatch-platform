@@ -127,6 +127,36 @@ async def send_text(phone: str, message: str) -> dict:
         result = response.json()
         return result
 
+# ── SEND A TEMPLATE MESSAGE ───────────────────────────────────────
+
+async def send_template(phone: str, name: str, language: str, params: list) -> dict:
+    """
+    Send an approved message template (the only kind of message a business can
+    start outside the 24-hour window). params fill {{1}}, {{2}}... in order.
+    """
+    payload = {
+        "messaging_product": "whatsapp",
+        "to":                phone,
+        "type":              "template",
+        "template": {
+            "name":     name,
+            "language": {"code": language},
+            "components": [{
+                "type": "body",
+                "parameters": [{"type": "text", "text": p} for p in params],
+            }],
+        },
+    }
+    async with httpx.AsyncClient() as client:
+        response = await client.post(
+            get_whatsapp_url(),
+            json=payload,
+            headers=get_headers(),
+            timeout=30.0
+        )
+        return response.json()
+
+
 # ── SEND INTERACTIVE MENU ─────────────────────────────────────────
 
 async def send_menu(
