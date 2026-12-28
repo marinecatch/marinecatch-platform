@@ -21,6 +21,8 @@ from pydantic import BaseModel
 from typing import Optional
 
 from app.config import settings
+from app.services import product_catalog, product_forms, whatsapp_menu
+from app.services import buyer_faq as faq
 from app.database.connection import get_db
 from app.api.v1.routes.users import get_current_user
 from app.services.whatsapp_service import (
@@ -265,7 +267,7 @@ async def route_fisher_message(
         await send_menu(
             phone=   from_phone,
             header=  f"Habari {fisher_name}! 🐟",
-            body=    "MarineCatch Africa\nChagua chaguo lako:",
+            body=    whatsapp_menu.fisher_menu_body(),
             footer=  "Powered by MarineCatch Africa",
             buttons=[
                 {"id": "fisher_catch",   "title": "Log Catch 🐠"},
@@ -295,14 +297,11 @@ async def route_fisher_message(
     if text.startswith("catch "):
         parts = text.split()
         if len(parts) >= 4:
-            species_input = parts[1].lower()
+            species_input = (product_catalog.find_species(db, parts[1]) or parts[1]).lower()
             weight_str    = parts[2]
             site_input    = parts[3].lower()
 
-            valid_species = ["tuna", "octopus", "prawns", "lobster",
-                           "snapper", "kingfish", "sardines", "crab",
-                           "rabbitfish", "parrotfish", "goatfish", "rockcod",
-                           "barracuda", "jack", "squid", "shark", "sea_cucumber"]
+            valid_species = sorted(product_catalog.known_species(db))
             valid_sites   = ["kibuyuni", "kinondo", "shimoni",
                            "ukunda", "vanga", "mwambao", "majoreni", "other"]
 
@@ -487,15 +486,7 @@ async def route_fisher_message(
 
     # ── SUPPORT ───────────────────────────────────────────────
     if text in ["support", "help", "msaada"]:
-        await send_text(
-            from_phone,
-            f"📞 *Msaada — MarineCatch Africa*\n\n"
-            f"Piga simu: +254707939810\n"
-            f"WhatsApp: +254707939810\n"
-            f"Email: info@marinecatchafrica.com\n\n"
-            f"Saa za kazi: Jumatatu-Jumamosi, 6am-8pm\n\n"
-            f"Type MENU kurudi kwenye menyu."
-        )
+        await send_text(from_phone, whatsapp_menu.fisher_support_text())
         return
 
     # ── DEFAULT — AI FALLBACK (compliance-aware) ─────────────
@@ -523,6 +514,40 @@ async def route_fisher_message(
             f"MarineCatch Africa 🐟"
         )
 
+def _stock_labels(db, limit=8):
+    """Species (and form) names of what is listed, for the menu."""
+    try:
+        lots = get_available_lots(db, limit=50)
+    except Exception:
+        return []
+    labels = []
+    for lot in lots:
+        name = lot.species.replace("_", " ").title() + _form_suffix(lot).replace(" (Whole)", "")
+        if name not in labels:
+            labels.append(name)
+        if len(labels) >= limit:
+            break
+    return labels
+
+
+def _form_suffix(lot) -> str:
+    """' (Cubes)' for a lot, so buyers can tell forms of one species apart."""
+    f = product_catalog.lot_form_label(lot)
+    return f" ({f})" if f else ""
+
+
+def _form_label(lot) -> str:
+    f = product_catalog.lot_form_label(lot)
+    return f"{f}: " if f else ""
+
+
+def _order_example(species: str, lot, qty=20) -> str:
+    """'tuna cubes 20' for a processed lot, 'tuna 20' for plain whole fish."""
+    f = product_catalog.effective_form(lot)
+    word = "" if f in ("", "whole_ungutted") else product_forms.order_word(f) + " "
+    return f"{species} {word}{qty}"
+
+
 async def route_buyer_message(
     db:         Session,
     from_phone: str,
@@ -542,7 +567,7 @@ async def route_buyer_message(
         await send_menu(
             phone=   from_phone,
             header=  "MarineCatch Africa 🐟",
-            body=    "Welcome! How can we help you today?",
+            body=    whatsapp_menu.buyer_menu_body(_stock_labels(db)),
             footer=  "Fresh seafood from Kenya's coast",
             buttons=[
                 {"id": "btn_fish",   "title": "View Fish 🐟"},
@@ -556,49 +581,47 @@ async def route_buyer_message(
     if text in ["fish", "samaki", "available", "stock"] or button_id == "btn_fish":
         lots = get_available_lots(db, limit=5)
         if not lots:
-            await send_text(from_phone,
-                "No fish available right now. Please check again later.\n\n"
-                "Type MENU to go back.")
+            await send_text(from_phone, whatsapp_menu.no_fish_text())
             return
 
         lines = ["*Available Seafood — MarineCatch Africa* 🐟\n"]
         for lot in lots:
             lines.append(
-                f"• *{lot.species.title()}* — {lot.available_kg}kg\n"
+                f"• *{lot.species.title()}{_form_suffix(lot)}* — {lot.available_kg}kg\n"
                 f"  {whatsapp_pricing.price_line(db, user, lot)} | {lot.landing_site.title()}\n"
                 f"  Lot: {lot.lot_number}"
             )
-        lines.append(
-            "\nType species name for details.\n"
-            "Example: *tuna* or *octopus*\n\n"
-            "To order: type *ORDER tuna 20*"
-        )
+        lines.append(whatsapp_menu.fish_invite(True))
         await send_text(from_phone, "\n".join(lines))
         return
 
     # ── SPECIES LOOKUP ────────────────────────────────────────
-    species_list = ["tuna", "octopus", "prawns", "lobster",
-                    "snapper", "kingfish", "sardines", "crab",
-                    "rabbitfish", "parrotfish", "goatfish",
-                    "rockcod", "barracuda", "jack", "squid",
-                    "shark", "sea_cucumber"]
-    if text in species_list:
-        lots = get_available_lots(db, species=text, limit=3)
+    # "tuna", "tuna cubes", "peeled prawns": a species, optionally a form, and
+    # nothing else in the message.
+    prod = product_catalog.parse_product(db, text)
+    if prod.species and not prod.leftover and not any(c.isdigit() for c in text):
+        species = prod.species
+        lots = product_catalog.lots_in_forms(
+            get_available_lots(db, species=species, limit=50), prod.forms)[:3]
+        label = species.replace("_", " ").title()
         if not lots:
             await send_text(from_phone,
-                f"No {text.title()} available right now.\n\n"
-                f"Type FISH to see all available species.")
+                f"{label} is not listed right now, but we can check sourcing.\n\n"
+                f"Tell us how many kg and your town, for example: "
+                f"*10kg {label.lower()} Nairobi*, and our team will reply here "
+                f"{faq.REPLY_HOURS}.\n\n"
+                f"Type FISH to see what is listed.")
             return
 
-        lines = [f"*{text.title()} Available* 🐟\n"]
+        lines = [f"*{label} Available* 🐟\n"]
         for lot in lots:
             lines.append(
-                f"• {lot.available_kg}kg @ {whatsapp_pricing.price_line(db, user, lot)}\n"
+                f"• {_form_label(lot)}{lot.available_kg}kg @ {whatsapp_pricing.price_line(db, user, lot)}\n"
                 f"  Grade: {lot.grade} | {lot.condition.title()}\n"
                 f"  Location: {lot.landing_site.title()}\n"
                 f"  Lot: {lot.lot_number}"
             )
-        lines.append(f"\nTo order: type *ORDER {text} 20*")
+        lines.append(f"\nTo order: type *ORDER {_order_example(species, lots[0])}*")
         await send_text(from_phone, "\n".join(lines))
         return
 
@@ -644,24 +667,42 @@ async def route_buyer_message(
 
     # ── ORDER PLACEMENT ───────────────────────────────────────
     if text.startswith("order ") and not text.startswith("order status"):
-        parts = text.split()
-        if len(parts) >= 3 and parts[1] in species_list and parts[2].isdigit():
-            species  = parts[1]
-            quantity = int(parts[2])
-            lots     = get_available_lots(db, species=species, limit=1)
+        want = product_catalog.parse_product(db, text[len("order "):], with_qty=True)
+        if want.species and want.qty and want.qty > 0:
+            species  = want.species
+            quantity = int(want.qty) if float(want.qty).is_integer() else want.qty
+            all_lots = get_available_lots(db, species=species, limit=50)
+            lots     = product_catalog.lots_in_forms(all_lots, want.forms)
+            label    = species.replace("_", " ").title()
 
+            if not lots and all_lots and want.forms:
+                have = product_catalog.forms_text(all_lots)
+                asked = ", ".join(product_forms.label(f) for f in want.forms)
+                await send_text(from_phone,
+                    f"Sorry, no {label} ({asked}) available right now.\n"
+                    f"We have {label}: {have}.\n\n"
+                    "Type FISH to see what's available.")
+                return
             if not lots:
                 await send_text(from_phone,
-                    f"Sorry, no {species.title()} available.\n"
+                    f"Sorry, no {label} available.\n"
                     "Type FISH to see what's available.")
+                return
+            if not want.forms and len(product_catalog.forms_available(lots)) > 1:
+                opts = "\n".join(
+                    f"• *ORDER {species} {product_forms.order_word(f)} {quantity}* ({product_forms.label(f)})"
+                    for f in product_catalog.forms_available(lots))
+                await send_text(from_phone,
+                    f"{label} comes in more than one form. Which one?\n\n{opts}")
                 return
 
             lot       = lots[0]
+            shown     = label + _form_suffix(lot)
 
             if quantity > lot.available_kg:
                 await send_text(from_phone,
                     f"Only {lot.available_kg}kg available.\n"
-                    f"Type: *ORDER {species} {int(lot.available_kg)}*")
+                    f"Type: *ORDER {_order_example(species, lot, int(lot.available_kg))}*")
                 return
 
             # Look up buyer's user account
@@ -684,7 +725,7 @@ async def route_buyer_message(
                     price_text = f"• Total: KES {quantity * lot.selling_price_per_kg:,.0f}\n"
                 await send_text(from_phone,
                     "📋 *Order Request Received*\n\n"
-                    f"• Species: {species.title()}\n"
+                    f"• Species: {shown}\n"
                     f"• Quantity: {quantity}kg\n"
                     f"{price_text}\n"
                     "You're not yet a registered MarineCatch buyer.\n"
@@ -719,7 +760,7 @@ async def route_buyer_message(
                 await send_text(from_phone,
                     f"✅ *Order Confirmed!*\n\n"
                     f"• Order #{order.id}\n"
-                    f"• Species: {species.title()}\n"
+                    f"• Species: {shown}\n"
                     f"• Quantity: {quantity}kg\n"
                     f"{whatsapp_pricing.confirmation(order, hint)}"
                     f"• Location: {lot.landing_site.title()}\n\n"
@@ -755,7 +796,7 @@ async def route_buyer_message(
 
         await send_text(from_phone,
             "To place an order:\n*ORDER species kg*\n\n"
-            "Examples:\n• ORDER tuna 20\n• ORDER prawns 50\n\n"
+            "Examples:\n• ORDER tuna 20\n• ORDER tuna cubes 5\n• ORDER prawns peeled 10\n\n"
             "Type FISH to see available species.")
         return
 
@@ -770,21 +811,22 @@ async def route_buyer_message(
 
     # ── PRICE INQUIRY ─────────────────────────────────────────
     if text.startswith("price") or text.startswith("bei"):
-        parts = text.split()
-        if len(parts) >= 2 and parts[1] in species_list:
-            species = parts[1]
-            lots    = get_available_lots(db, species=species, limit=1)
+        want = product_catalog.parse_product(db, text.split(None, 1)[1] if " " in text else "")
+        if want.species:
+            species = want.species
+            lots    = product_catalog.lots_in_forms(
+                get_available_lots(db, species=species, limit=50), want.forms)[:1]
             if lots:
                 lot = lots[0]
                 await send_text(from_phone,
-                    f"💰 *{species.title()} Price*\n\n"
+                    f"💰 *{species.replace('_', ' ').title()}{_form_suffix(lot)} Price*\n\n"
                     f"• Price: {whatsapp_pricing.price_line(db, user, lot)}\n"
                     f"• Available: {lot.available_kg}kg\n"
                     f"• Location: {lot.landing_site.title()}\n\n"
-                    f"To order: *ORDER {species} 20*")
+                    f"To order: *ORDER {_order_example(species, lot)}*")
             else:
                 await send_text(from_phone,
-                    f"No {species.title()} available.\nType FISH for all species.")
+                    f"No {species.replace('_', ' ').title()} available.\nType FISH for all species.")
             return
 
         await send_text(from_phone,
@@ -795,12 +837,7 @@ async def route_buyer_message(
 
     # ── SUPPORT ───────────────────────────────────────────────
     if text in ["support", "help", "msaada"] or button_id == "btn_support":
-        await send_text(from_phone,
-            "📞 *MarineCatch Africa Support*\n\n"
-            "Orders: sales@marinecatchafrica.com\n"
-            "Finance: finance@marinecatchafrica.com\n\n"
-            "Mon-Sat, 6am-8pm EAT\n\n"
-            "Type MENU to return.")
+        await send_text(from_phone, whatsapp_menu.support_text())
         return
 
     # ── QUESTIONS AND REQUESTS IN PLAIN WORDS ─────────────────

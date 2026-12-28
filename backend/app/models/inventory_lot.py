@@ -53,6 +53,28 @@ class ProductForm(str, enum.Enum):
     SMOKED          = "smoked"
     LIVE            = "live"             # Oysters, crab, lobster
     OTHER           = "other"
+    # Added for MarineCatch's own processing (migration c5d9f1a3b7e2).
+    # Labels and the words buyers use live in app/services/product_forms.py.
+    STEAKS          = "steaks"
+    LOINS           = "loins"
+    SLICES          = "slices"
+    CUBES           = "cubes"
+    PORTIONS        = "portions"
+    BUTTERFLIED     = "butterflied"
+    FILLET_SKINLESS = "fillet_skinless"
+    RINGS           = "rings"
+    TUBES           = "tubes"
+    TENTACLES       = "tentacles"
+    TAILS           = "tails"
+    HEADLESS        = "headless"
+    PEELED_DEVEINED = "peeled_deveined"
+    PEELED_DEVEINED_TAIL_ON = "peeled_deveined_tail_on"
+    MEAT            = "meat"
+    CLAWS           = "claws"
+    HALF_SHELL      = "half_shell"
+    ROE             = "roe"
+    SALTED          = "salted"
+    MINCED          = "minced"
 
 
 class QualityGrade(str, enum.Enum):
@@ -162,6 +184,11 @@ class InventoryLot(Base):
     processed_weight_kg = Column(Float, nullable=True)
     processed_at         = Column(DateTime(timezone=True), nullable=True)
     processing_notes     = Column(Text, nullable=True)
+    processing_cost_kes  = Column(Numeric(14, 2), nullable=True)
+    # Total labour and handling cost of the processing (owned lots)
+    pre_processing_cost_per_kg = Column(Numeric(14, 2), nullable=True)
+    # The lot's cost per kg before it was processed, kept so that recording
+    # the processing again recalculates from the same starting point
 
     available_kg    = Column(Float, nullable=False)
     # Decreases as orders are placed

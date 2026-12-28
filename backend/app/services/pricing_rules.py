@@ -53,6 +53,21 @@ def landed_cost_per_kg(purchase_per_kg, direct_costs_per_kg=0,
     return money(base / (ONE - loss) + _d(lane_cost_per_kg))
 
 
+def cost_after_processing(cost_per_input_kg, input_kg, output_kg, processing_total):
+    """
+    Cost of one kg of processed product. The whole lot's cost (cost per kg
+    times the kg that went in) plus the processing cost is spread over the
+    kg that came out, so trim loss is carried by the product that is sold.
+    """
+    out = _d(output_kg)
+    if out <= 0:
+        raise ValueError("output_kg must be above 0")
+    inp = _d(input_kg)
+    if inp <= 0:
+        raise ValueError("input_kg must be above 0")
+    return money((_d(cost_per_input_kg) * inp + _d(processing_total)) / out)
+
+
 def price_from_margin(landed_cost, target_margin):
     """Price that earns the target gross margin: cost / (1 - margin)."""
     margin = _d(target_margin)

@@ -17,7 +17,7 @@ from app.config import settings
 from app.database.connection import get_db
 from app.api.v1.routes.users import get_current_user
 from app.models.pricing import (
-    PricingPolicy, ProductRule, CostLane, PaymentFeeTariff,
+    PricingPolicy, ProductRule, CostLane, PaymentFeeTariff, ProcessingDefault,
 )
 from app.services import pricing_service
 from app.services.pricing_admin_rules import validate_policy_update
@@ -119,6 +119,9 @@ def get_pricing_settings(current_user=Depends(get_current_user),
         "policies": [_policy_row(p) for p in policies],
         "product_rules": [_rule_row(r) for r in rules],
         "lanes": [_lane_row(l) for l in lanes],
+        "processing_defaults": [
+            _processing_row(r) for r in db.query(ProcessingDefault).order_by(
+                ProcessingDefault.species, ProcessingDefault.product_form).all()],
         "payment_fee_tariff_rows": db.query(PaymentFeeTariff).count(),
     }
 
@@ -214,3 +217,74 @@ def update_lane(lane_id: int, payload: LaneUpdate,
     db.commit()
     db.refresh(row)
     return _lane_row(row)
+
+# ── PROCESSING DEFAULTS (yield and cost per species and form) ─────
+
+def _processing_row(r):
+    return {"id": r.id, "species": r.species, "product_form": r.product_form,
+            "yield_pct": _num(r.yield_pct),
+            "cost_per_input_kg_kes": _num(r.cost_per_input_kg_kes),
+            "is_active": r.is_active, "notes": r.notes}
+
+
+class ProcessingIn(BaseModel):
+    species: str = "*"
+    product_form: str
+    yield_pct: float
+    cost_per_input_kg_kes: float = 0
+    notes: Optional[str] = None
+
+
+class ProcessingUpdateIn(BaseModel):
+    yield_pct: Optional[float] = None
+    cost_per_input_kg_kes: Optional[float] = None
+    is_active: Optional[bool] = None
+    notes: Optional[str] = None
+
+
+def _check_processing(yield_pct, cost):
+    if yield_pct is not None and not (0 < yield_pct <= 1):
+        raise HTTPException(status_code=400,
+                            detail="Yield must be between 0 and 1 (0.50 means half the weight is left)")
+    if cost is not None and cost < 0:
+        raise HTTPException(status_code=400, detail="Cost cannot be negative")
+
+
+@router.post("/processing-defaults", status_code=201)
+def create_processing_default(payload: ProcessingIn, current_user=Depends(get_current_user),
+                              db: Session = Depends(get_db)):
+    _admin(current_user)
+    _check_processing(payload.yield_pct, payload.cost_per_input_kg_kes)
+    from app.services.product_forms import LABELS
+    form = payload.product_form.strip().lower()
+    if form not in LABELS:
+        raise HTTPException(status_code=400, detail="Unknown product form")
+    species = (payload.species or "*").strip().lower() or "*"
+    if db.query(ProcessingDefault).filter(ProcessingDefault.species == species,
+                                          ProcessingDefault.product_form == form).first():
+        raise HTTPException(status_code=400,
+                            detail="That species and form already has a row. Edit it instead.")
+    row = ProcessingDefault(species=species, product_form=form, yield_pct=payload.yield_pct,
+                            cost_per_input_kg_kes=payload.cost_per_input_kg_kes,
+                            notes=payload.notes)
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return _processing_row(row)
+
+
+@router.put("/processing-defaults/{row_id}")
+def update_processing_default(row_id: int, payload: ProcessingUpdateIn,
+                              current_user=Depends(get_current_user),
+                              db: Session = Depends(get_db)):
+    _admin(current_user)
+    row = db.query(ProcessingDefault).filter(ProcessingDefault.id == row_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Row not found")
+    data = payload.model_dump(exclude_unset=True)
+    _check_processing(data.get("yield_pct"), data.get("cost_per_input_kg_kes"))
+    for k, v in data.items():
+        setattr(row, k, v)
+    db.commit()
+    db.refresh(row)
+    return _processing_row(row)

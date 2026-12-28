@@ -12,7 +12,7 @@ from app.models.payment import PaymentTransaction
 from app.models.obligation import Obligation, Allocation
 from app.models.pricing import (
     PricingPolicy, ProductRule, CostLane, LotCost,
-    OrgVerification, PricingAudit, PaymentFeeTariff
+    OrgVerification, PricingAudit, PaymentFeeTariff, ProcessingDefault
 )
 from app.models.number_counter import NumberCounter
 from app.models.logistics import DeliveryZone, FulfillmentHub, LogisticsProvider, Shipment

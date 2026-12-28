@@ -171,3 +171,31 @@ class PaymentFeeTariff(Base):
                         name="ck_payment_fee_tariff_fee"),
         CheckConstraint("amount_to >= amount_from", name="ck_payment_fee_tariff_band"),
     )
+
+
+class ProcessingDefault(Base):
+    """
+    Expected yield and processing cost for turning a lot into a form.
+
+    yield_pct is the share of the input weight that is left after processing
+    (0.50 = 3 kg of squid gives 1.5 kg of rings). cost_per_input_kg_kes is the
+    labour and handling cost for each kg that goes in. These are starting
+    estimates: they pre-fill "Record Processing" and are replaced by the real
+    weighed output once a lot is processed. species '*' means every species.
+    """
+    __tablename__ = "processing_defaults"
+
+    id = Column(Integer, primary_key=True)
+    species = Column(String(50), nullable=False, server_default="*")
+    product_form = Column(String(30), nullable=False)
+    yield_pct = Column(Numeric(6, 4), nullable=False)
+    cost_per_input_kg_kes = Column(Numeric(14, 2), nullable=False, server_default="0")
+    is_active = Column(Boolean, nullable=False, server_default="true")
+    notes = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime(timezone=True), onupdate=func.now())
+
+    __table_args__ = (
+        UniqueConstraint("species", "product_form", name="uq_processing_defaults_species_form"),
+        CheckConstraint("yield_pct > 0 AND yield_pct <= 1", name="ck_processing_defaults_yield"),
+    )

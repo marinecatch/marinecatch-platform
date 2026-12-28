@@ -15,6 +15,7 @@ Pure functions, no database. Two jobs:
 Nothing here states a price, a stock level, a payment status or a delivery
 time. Those come only from the backend.
 """
+from app.services import product_forms as pf
 import re
 from dataclasses import dataclass, field
 from typing import List, Optional
@@ -212,9 +213,7 @@ SPECIES_ALIASES = {
     "mullet":     ["mullet"],
 }
 
-PRODUCT_FORMS = ["whole", "gutted", "cleaned", "fillet", "fillets", "steak",
-                 "steaks", "rings", "tentacles", "peeled", "headless",
-                 "frozen", "fresh", "live", "smoked"]
+PRODUCT_FORMS = pf.CHAT_WORDS
 
 CUSTOMER_WORDS = [
     ("hotel", "hotel"), ("restaurant", "restaurant"), ("caterer", "caterer"),
@@ -307,7 +306,7 @@ def missing_details(a: Analysis, have_species: bool = True) -> List[str]:
     if not a.quantity_kg:
         out.append("how many kg")
     if not a.forms:
-        out.append("the form you want (whole, fillets, fresh or frozen)")
+        out.append("the form you want (whole, fillets, slices, cubes, peeled, fresh or frozen)")
     if not a.town:
         out.append("your town or area")
     if not a.needed_by:

@@ -274,6 +274,35 @@ class ProcessingUpdate(BaseModel):
     processed_form: str
     processed_weight_kg: float
     processing_notes: str | None = None
+    processing_cost_kes: float | None = None   # total for the lot; blank = use the default rate
+
+
+@router.get("/{lot_id}/processing/preview")
+def preview_processing(
+    lot_id: int,
+    form: str,
+    current_user = Depends(get_current_user),
+    db: Session  = Depends(get_db)
+):
+    """What the starting estimates say for this lot and form (pre-fills the modal)."""
+    if current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Admin only")
+    lot = db.query(InventoryLot).filter(InventoryLot.id == lot_id).first()
+    if not lot:
+        raise HTTPException(status_code=404, detail="Lot not found")
+    from app.models.pricing import ProcessingDefault
+    from app.services import processing_service
+    default = processing_service.match_default(
+        db.query(ProcessingDefault).all(), lot.species, form)
+    exp = processing_service.expected(default, lot.weight_kg)
+    return {
+        "found": default is not None,
+        "input_kg": lot.weight_kg,
+        "yield_pct": float(default.yield_pct) if default else None,
+        "cost_per_input_kg_kes": float(default.cost_per_input_kg_kes) if default else None,
+        "expected_weight_kg": exp[0] if exp else None,
+        "expected_cost_kes": exp[1] if exp else None,
+    }
 
 
 @router.patch("/{lot_id}/processing")
@@ -284,9 +313,12 @@ def record_processing(
     db: Session  = Depends(get_db)
 ):
     """
-    Records post-landing processing (gutting/cleaning) done by MarineCatch
-    before cold storage. Admin only — this is an operational action, not
-    something the fisher or buyer does.
+    Records post-landing processing (gutting, cutting, peeling) done by
+    MarineCatch before cold storage. Admin only.
+
+    For a MarineCatch-owned lot the stock becomes the processed weight and
+    the lot's cost per kg is recalculated over it, so a kilo of cubes carries
+    the cost of the trim. Marketplace lots are only recorded.
     """
     if current_user.role != "admin":
         raise HTTPException(status_code=403, detail="Admin only")
@@ -295,11 +327,29 @@ def record_processing(
     if not lot:
         raise HTTPException(status_code=404, detail="Lot not found")
 
-    from datetime import datetime, timezone
-    lot.processed_form       = payload.processed_form
-    lot.processed_weight_kg  = payload.processed_weight_kg
-    lot.processing_notes     = payload.processing_notes
-    lot.processed_at         = datetime.now(timezone.utc)
+    from app.models.inventory_lot import ProductForm
+    from app.services import processing_service, pricing_service
+    try:
+        ProductForm(payload.processed_form)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Unknown product form")
+
+    try:
+        result = processing_service.apply_processing(
+            db, lot, payload.processed_form, payload.processed_weight_kg,
+            payload.processing_cost_kes, payload.processing_notes)
+    except processing_service.ProcessingError as e:
+        db.rollback()
+        raise HTTPException(status_code=e.status, detail=str(e))
+
+    price_check = None
+    suggestion = None
+    if result["mode"] == "traded":
+        try:
+            price_check = pricing_service.check_price(db, lot, lot.selling_price_per_kg)
+            suggestion = pricing_service.suggest_prices(db, lot)
+        except Exception:
+            price_check = suggestion = None
 
     db.commit()
     db.refresh(lot)
@@ -311,6 +361,10 @@ def record_processing(
         "processed_weight_kg": lot.processed_weight_kg,
         "processed_at":        lot.processed_at,
         "processing_notes":    lot.processing_notes,
+        "available_kg":        lot.available_kg,
+        **result,
+        "price_check":         price_check,
+        "suggested_prices":    suggestion,
     }
 
 class LotActionRequest(BaseModel):

@@ -81,6 +81,23 @@
         </div>
 
         <div class="card">
+            <div class="card-title">Processing yields and costs</div>
+            <p style="font-size:13px;color:var(--text-light);margin-bottom:12px">
+                Yield is the share of the weight that is left after processing (50 means 3 kg of squid gives 1.5 kg of rings).
+                Cost is per kg that goes in. These are starting estimates that pre-fill Record Processing on the Inventory page;
+                the real weighed output of each lot replaces them. A species row beats the all-species (*) row.
+            </p>
+            <div id="processing"></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px;align-items:flex-end">
+                <div><label class="form-label">Species</label><input id="np-species" class="form-control" placeholder="e.g. tuna or *"></div>
+                <div><label class="form-label">Product form</label><input id="np-form" class="form-control" placeholder="e.g. cubes"></div>
+                <div><label class="form-label">Yield %</label><input id="np-yield" type="number" step="1" class="form-control" style="width:90px"></div>
+                <div><label class="form-label">KES per kg in</label><input id="np-cost" type="number" step="1" class="form-control" style="width:110px"></div>
+                <button class="btn btn-primary" onclick="addProcessing()">Add row</button>
+            </div>
+        </div>
+
+        <div class="card">
             <div class="card-title">Minimum kg for wholesale prices</div>
             <p style="font-size:13px;color:var(--text-light);margin-bottom:12px">
                 The most specific rule wins: species and form, then species, then the default (*). Below the minimum a line is priced retail.
@@ -155,7 +172,7 @@ async function load() {
     const r = await api('GET', '/api/v1/pricing/settings');
     if (!r.ok) { flash('msg', errorText(r), false); return; }
     SETTINGS = r.data;
-    renderLive(); renderTraded(); renderCoordinated(); renderRules(); renderLanes();
+    renderLive(); renderTraded(); renderCoordinated(); renderRules(); renderProcessing(); renderLanes();
     document.getElementById('tariff').textContent = SETTINGS.payment_fee_tariff_rows
         ? SETTINGS.payment_fee_tariff_rows + ' tariff rows on file.'
         : 'No payment charge bands entered yet. They are filled in once we confirm which till or paybill carries each payment.';
@@ -267,6 +284,33 @@ function addRule() {
     ruleCall('POST', '/api/v1/pricing/product-rules', {
         species: v('nr-species') || '*', product_form: v('nr-form') || '*', min_wholesale_qty: +v('nr-qty')
     }, 'Rule added.');
+}
+
+function renderProcessing() {
+    const rows = SETTINGS.processing_defaults || [];
+    document.getElementById('processing').innerHTML = `<div class="table-wrap"><table>
+        <thead><tr><th>Species</th><th>Form</th><th>Yield %</th><th>KES per kg in</th><th>Active</th><th></th></tr></thead>
+        <tbody>${rows.map(r => `<tr>
+            <td>${r.species === '*' ? 'All species (*)' : esc(r.species)}</td>
+            <td>${esc(r.product_form)}</td>
+            <td><input id="p${r.id}-yield" type="number" step="1" class="form-control" style="width:90px" value="${pct(r.yield_pct)}"></td>
+            <td><input id="p${r.id}-cost" type="number" step="1" class="form-control" style="width:110px" value="${r.cost_per_input_kg_kes}"></td>
+            <td>${r.is_active ? '<span class="badge badge-success">On</span>' : '<span class="badge badge-neutral">Off</span>'}</td>
+            <td style="white-space:nowrap">
+                <button class="btn btn-primary btn-sm" onclick="saveProcessing(${r.id})">Save</button>
+                <button class="btn btn-outline btn-sm" onclick="toggleProcessing(${r.id}, ${!r.is_active})">${r.is_active ? 'Turn off' : 'Turn on'}</button>
+            </td></tr>`).join('')}</tbody></table></div>`;
+}
+function saveProcessing(id) {
+    ruleCall('PUT', '/api/v1/pricing/processing-defaults/' + id,
+        {yield_pct: frac(v(`p${id}-yield`)), cost_per_input_kg_kes: +v(`p${id}-cost`)}, 'Row saved.');
+}
+function toggleProcessing(id, on) { ruleCall('PUT', '/api/v1/pricing/processing-defaults/' + id, {is_active: on}, 'Row updated.'); }
+function addProcessing() {
+    ruleCall('POST', '/api/v1/pricing/processing-defaults', {
+        species: v('np-species') || '*', product_form: v('np-form'),
+        yield_pct: frac(v('np-yield')), cost_per_input_kg_kes: +v('np-cost') || 0
+    }, 'Row added.');
 }
 
 function renderLanes() {

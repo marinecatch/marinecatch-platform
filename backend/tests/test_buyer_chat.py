@@ -182,3 +182,31 @@ class Alerts(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Forms(unittest.TestCase):
+    def cubes(self):
+        l = lot(species="tuna")
+        l.product_form, l.processed_form = "whole_gutted", "cubes"
+        return l
+
+    def test_form_in_stock_shows_form_and_order_command(self):
+        _, sent, ss = run("Do you have tuna cubes? 5kg", lots={"tuna": [self.cubes()]})
+        self.assertIn("Cubes: 30kg", sent[0])
+        self.assertIn("ORDER tuna cubes 5", sent[0])
+        self.assertEqual(ss.records, [])
+
+    def test_form_not_listed_is_recorded_and_other_forms_named(self):
+        whole = lot(species="tuna")
+        whole.product_form, whole.processed_form = "whole_gutted", None
+        _, sent, ss = run("Do you have tuna slices? 5kg", lots={"tuna": [whole]})
+        self.assertIn("Tuna (Slices) is not listed", sent[0])
+        self.assertIn("Whole, gutted", sent[0])
+        self.assertEqual(len(ss.records), 1)
+
+    def test_no_form_named_lists_every_form(self):
+        whole = lot(species="tuna")
+        whole.product_form, whole.processed_form = "whole_gutted", None
+        _, sent, _ = run("Do you have tuna? 5kg", lots={"tuna": [whole, self.cubes()]})
+        self.assertIn("Cubes: 30kg", sent[0])
+        self.assertIn("Whole, gutted: 30kg", sent[0])

@@ -11,6 +11,8 @@ The collaborators (send, get_lots, price_line, the sourcing service) are
 passed in so this can be tested without WhatsApp or a database.
 """
 from app.services import buyer_faq as faq
+from app.services import product_catalog as catalog
+from app.services import product_forms as pf
 
 ORDERABLE = {"tuna", "octopus", "prawns", "lobster", "snapper", "kingfish",
              "sardines", "crab", "rabbitfish", "parrotfish", "goatfish",
@@ -93,19 +95,24 @@ async def _species_request(db, phone, text, user, a, send, get_lots, price_line,
                           "your town.")
         return
 
-    lots = get_lots(db, species=key, limit=50)
+    all_lots = get_lots(db, species=key, limit=50)
+    forms, _ = pf.find_forms(text)
+    lots = catalog.lots_in_forms(all_lots, forms)
     if lots:
         total = sum(float(l.available_kg) for l in lots)
         lines = [f"*{name} available now* 🐟\n"]
         for lot in lots[:3]:
+            form = catalog.lot_form_label(lot)
             lines.append(
-                f"• {lot.available_kg}kg @ {price_line(db, user, lot)}\n"
+                f"• {form + ': ' if form else ''}{lot.available_kg}kg @ {price_line(db, user, lot)}\n"
                 f"  Grade: {lot.grade} | {lot.condition.title()}\n"
                 f"  Location: {lot.landing_site.title()}\n"
                 f"  Lot: {lot.lot_number}")
         short = a.quantity_kg and a.quantity_kg > total
-        if key in ORDERABLE and not short:
-            lines.append(f"\nTo order: type *ORDER {key} "
+        if not short:
+            f0 = catalog.effective_form(lots[0])
+            word = "" if f0 in ("", "whole_ungutted") else pf.order_word(f0) + " "
+            lines.append(f"\nTo order: type *ORDER {key} {word}"
                          f"{int(a.quantity_kg) if a.quantity_kg else 20}*")
         else:
             req, created = ss.record_request(db, phone, "sourcing", a, text, user)
@@ -122,8 +129,13 @@ async def _species_request(db, phone, text, user, a, send, get_lots, price_line,
 
     req, created = ss.record_request(db, phone, "sourcing", a, text, user)
     await _alert(notify, req, created, "sourcing", ss)
-    head = (f"Thanks. {name} is not listed right now, so I've recorded your "
-            "request for our team.\n\n"
+    what = name
+    have = ""
+    if forms and all_lots:
+        what = f"{name} ({', '.join(pf.label(f) for f in forms)})"
+        have = f" We currently list {name} as: {catalog.forms_text(all_lots)}."
+    head = (f"Thanks. {what} is not listed right now, so I've recorded your "
+            "request for our team." + have + "\n\n"
             "I can't confirm availability, price or delivery time yet. Our "
             f"team will check sourcing and reply here {faq.REPLY_HOURS}."
             if created else
