@@ -404,12 +404,17 @@ def run_expiry_check(
             detail="Only admin can run expiry check"
         )
 
+    from app.services.checkout_service import expire_open_attempts
+    attempts_expired, attempts_recon = expire_open_attempts(db)
     count = expire_stale_reservations(db)
 
     return {
         "success":         True,
         "expired_orders":  count,
-        "message":         f"{count} stale reservation(s) expired and stock released."
+        "expired_checkouts": attempts_expired,
+        "checkouts_needing_reconciliation": attempts_recon,
+        "message":         (f"{attempts_expired} checkout(s) and {count} older reservation(s) "
+                            f"expired and stock released.")
     }
 
 # ── FISHER PAYOUT (admin) ─────────────────────────────────────────

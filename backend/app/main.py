@@ -36,11 +36,35 @@ from app.api.v1.routes import (
     sourcing,
 )
 
+async def _expiry_loop():
+    """Every 2 minutes: release stock held by checkouts that were never paid.
+    Two server workers both run this; rows another worker holds are skipped."""
+    import asyncio
+    from app.database.connection import SessionLocal
+    from app.services.checkout_service import expire_open_attempts
+    from app.services.payment_service import expire_stale_reservations
+    while True:
+        await asyncio.sleep(120)
+        db = SessionLocal()
+        try:
+            expired, recon = expire_open_attempts(db)
+            older = expire_stale_reservations(db)
+            if expired or recon or older:
+                print(f"expiry: {expired} checkout(s), {recon} to reconcile, {older} older reservation(s)")
+        except Exception as e:
+            print(f"expiry loop error: {e}")
+        finally:
+            db.close()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    import asyncio
     print("Starting MarineCatch Africa API...")
     print("Connected to PostgreSQL. API ready.")
+    task = asyncio.create_task(_expiry_loop())
     yield
+    task.cancel()
     print("Shutting down MarineCatch API")
 
 

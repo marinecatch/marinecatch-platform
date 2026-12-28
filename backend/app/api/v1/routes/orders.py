@@ -15,7 +15,8 @@
 #   POST   /orders/{order_id}/confirm      → admin confirms order
 #   PATCH  /orders/{order_id}/status       → admin updates status
 
-from fastapi import APIRouter, Depends, Query, HTTPException
+from datetime import datetime, timedelta, timezone
+from fastapi import APIRouter, Depends, Query, HTTPException, Header
 from sqlalchemy.orm import Session
 from typing import Optional, List
 from pydantic import BaseModel, Field
@@ -234,77 +235,117 @@ def cart_quote(
 @router.post("/checkout-cart", status_code=201)
 async def checkout_cart(
     payload: CartCheckout,
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
     current_user = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """
-    Buyer checks out multiple lots in one pass — one STK Push
-    for the combined total, but one Order + one PaymentTransaction
-    per lot underneath, since each lot may belong to a different
-    fisher with its own payout.
+    Buyer checks out multiple lots in one pass: one STK Push for the
+    combined total, but one Order + one PaymentTransaction per lot
+    underneath, since each lot may belong to a different fisher.
+
+    The whole cart is validated first. The checkout attempt, every order and
+    every stock reservation are then saved in ONE transaction, so a problem on
+    any line leaves nothing behind. The stock is held for 15 minutes; if the
+    M-Pesa request fails or the buyer walks away, it is released automatically.
+    Sending the same Idempotency-Key (or the same cart within 3 minutes)
+    returns the first result instead of creating a second checkout.
     """
+    from sqlalchemy.exc import IntegrityError
+    from app.models.checkout_attempt import CheckoutAttempt
+    from app.models.order import Order
+    from app.models.payment import PaymentMethod, PaymentChannel, PaymentStatus
+    from app.services import pricing_service
+    from app.services import checkout_service as cks
+    from app.services import checkout_states as cs
     from app.services.payment_service import create_payment_transaction, generate_transaction_reference
     from app.services.mpesa_service import stk_push
-    from app.models.payment import PaymentMethod, PaymentChannel
 
+    # ── 1. Validate everything before anything is saved ──────────
     if not payload.items:
         raise HTTPException(status_code=400, detail="Cart is empty")
+    if payload.payment_timing not in ("pay_now", "pay_on_delivery"):
+        raise HTTPException(status_code=400, detail="payment_timing must be pay_now or pay_on_delivery")
+    if any(i.quantity_kg is None or i.quantity_kg <= 0 for i in payload.items):
+        raise HTTPException(status_code=400, detail="Every quantity must be above 0 kg")
 
-    # The whole cart is checked and priced first
-    # (stock, minimum kg, basket value), so a problem on any line stops
-    # checkout before anything is reserved.
-    from app.services import pricing_service
+    phone = cs.normalize_phone(payload.phone_number)
+    if payload.payment_timing == "pay_now" and not phone:
+        raise HTTPException(
+            status_code=400,
+            detail="A valid M-Pesa number is required to pay now (07XXXXXXXX or 254XXXXXXXXX)")
+    if payload.phone_number and not phone:
+        raise HTTPException(status_code=400, detail="That phone number is not valid")
+
+    # stock, minimum kg, basket value: a problem on any line stops checkout here
     cart_lines = pricing_service.load_cart_lots(db, payload.items)
     priced = pricing_service.price_cart(db, current_user.id, cart_lines)
     tiers = [ln["tier"] for ln in priced["lines"]]
 
-    # All or nothing: if any line fails part-way, the orders already made
-    # are cancelled (which releases their stock) and the error is returned.
-    orders = []
+    # ── 2. Same checkout sent twice? ──────────────────────────────
+    fp = cs.fingerprint(payload.items, payload.payment_timing, current_user.id)
+    existing = cks.find_existing(db, current_user.id, idempotency_key, fp)
+    if existing:
+        return _replay_checkout(db, existing)
+
+    # ── 3. Attempt + orders + reservations in one transaction ─────
+    now = datetime.now(timezone.utc)
+    pay_now = payload.payment_timing == "pay_now"
+    expires = now + timedelta(minutes=cks.CART_HOLD_MINUTES) if pay_now else None
+    reference = generate_transaction_reference(db).replace("MC-PAY-", "MC-CART-")
+
+    attempt = CheckoutAttempt(
+        reference=reference, buyer_id=current_user.id,
+        payment_timing=payload.payment_timing, phone_number=phone,
+        cart_fingerprint=fp, idempotency_key=idempotency_key,
+        expires_at=expires, status=cs.CREATED)
     try:
-        for item, tier in zip(payload.items, tiers):
-            order = place_order(
-                db=db,
-                buyer_id=current_user.id,
-                lot_id=item.lot_id,
-                quantity_kg=item.quantity_kg,
-                delivery_address=payload.delivery_address,
-                notes=payload.notes,
-                tier=tier,
-            )
-            orders.append(order)
+        db.add(attempt)
+        db.flush()
+        orders = []
+        # lowest lot id first, so two carts that share lots lock them in the same order
+        for item, tier in sorted(zip(payload.items, tiers), key=lambda x: x[0].lot_id):
+            orders.append(place_order(
+                db=db, buyer_id=current_user.id, lot_id=item.lot_id,
+                quantity_kg=item.quantity_kg, delivery_address=payload.delivery_address,
+                notes=payload.notes, tier=tier, commit=False,
+                checkout_attempt_id=attempt.id, reserved_until=expires))
+        combined_total = sum(o.total_kes for o in orders)
+        attempt.amount_kes = round(combined_total, 2)
+        attempt.stk_amount_kes = int(round(combined_total))
+        cks.move(attempt, cs.RESERVED)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        again = cks.find_existing(db, current_user.id, idempotency_key, fp)
+        if again:
+            return _replay_checkout(db, again)
+        raise
     except Exception:
-        for made in orders:
-            try:
-                cancel_order(db, made.id, cancelled_by="system")
-            except Exception:
-                pass
+        db.rollback()
         raise
 
-    combined_total = sum(o.total_kes for o in orders)
-
-    if payload.payment_timing == "pay_on_delivery":
-        # No STK Push — create unpaid PaymentTransaction records
-        # for each order. Admin will use Request Payment once
-        # the order is delivered.
-        transactions = []
-        for order in orders:
-            txn = create_payment_transaction(
-                db=db,
-                order=order,
-                payment_method=PaymentMethod.MPESA_STK,
-                payment_channel=PaymentChannel.MPESA,
-                payer_user_id=current_user.id,
-            )
-            if payload.phone_number:
-                txn.mpesa_phone_number = payload.phone_number
-            transactions.append(txn)
-        db.commit()
-
+    # ── 4a. Pay on delivery: record the unpaid payments, done ─────
+    if not pay_now:
+        try:
+            for order in orders:
+                txn = create_payment_transaction(
+                    db=db, order=order, payment_method=PaymentMethod.MPESA_STK,
+                    payment_channel=PaymentChannel.MPESA,
+                    payer_user_id=current_user.id,
+                    manage_reservation=False, commit=False)
+                if phone:
+                    txn.mpesa_phone_number = phone
+            db.commit()
+        except Exception as e:
+            db.rollback()
+            cks.release_attempt(db, attempt, cs.FAILED, f"Could not record payments: {e}")
+            raise HTTPException(status_code=500, detail="Could not complete checkout. Nothing was reserved. Please try again.")
         return {
             "success": True,
             "order_ids": [o.id for o in orders],
             "combined_total_kes": combined_total,
+            "checkout_reference": attempt.reference,
             "payment_timing": "pay_on_delivery",
             "message": (
                 f"Order placed for KES {combined_total:,.0f}. "
@@ -312,41 +353,52 @@ async def checkout_cart(
             ),
         }
 
-    # ── PAY NOW — existing immediate STK Push flow ──────────────
-    if not payload.phone_number:
-        raise HTTPException(
-            status_code=400,
-            detail="Phone number is required to pay now"
-        )
-
-    cart_reference = f"MC-CART-{generate_transaction_reference(db).split('-')[-1]}"
+    # ── 4b. Pay now: payment records first, then the M-Pesa request ─
+    try:
+        txns = []
+        for order in orders:
+            txns.append(create_payment_transaction(
+                db=db, order=order, payment_method=PaymentMethod.MPESA_STK,
+                payment_channel=PaymentChannel.MPESA,
+                payer_user_id=current_user.id,
+                manage_reservation=False, commit=False))
+        cks.move(attempt, cs.STK_INITIATED)
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        cks.release_attempt(db, attempt, cs.FAILED, f"Could not record payments: {e}")
+        raise HTTPException(status_code=500, detail="Could not complete checkout. Nothing was reserved. Please try again.")
 
     try:
         response = await stk_push(
-            phone_number=payload.phone_number,
-            amount=combined_total,
-            transaction_reference=cart_reference,
+            phone_number=phone,
+            amount=attempt.stk_amount_kes,
+            transaction_reference=attempt.reference,
             description=f"MarineCatch order — {len(orders)} item(s)",
         )
+        if not response.get("CheckoutRequestID"):
+            raise RuntimeError(f"No CheckoutRequestID in the M-Pesa response: {response}")
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"STK Push failed: {str(e)}")
+        db.rollback()
+        cks.release_attempt(db, attempt, cs.FAILED, f"STK Push failed: {e}")
+        if type(e).__name__ in ("TimeoutException", "ReadTimeout", "ConnectTimeout", "TimeoutError"):
+            # we cannot tell whether the prompt reached the phone
+            cks.move(attempt, cs.RECON)
+            db.commit()
+        raise HTTPException(
+            status_code=502,
+            detail="We could not start the M-Pesa payment. Your items were released. Please try again.")
 
     checkout_id = response.get("CheckoutRequestID")
     merchant_id = response.get("MerchantRequestID")
-
-    transactions = []
-    for order in orders:
-        txn = create_payment_transaction(
-            db=db,
-            order=order,
-            payment_method=PaymentMethod.MPESA_STK,
-            payment_channel=PaymentChannel.MPESA,
-            payer_user_id=current_user.id,
-        )
+    for txn in txns:
         txn.checkout_request_id = checkout_id
         txn.merchant_request_id = merchant_id
-        txn.mpesa_phone_number  = payload.phone_number
-        transactions.append(txn)
+        txn.mpesa_phone_number  = phone
+        txn.payment_status      = PaymentStatus.PROCESSING
+    attempt.checkout_request_id = checkout_id
+    attempt.merchant_request_id = merchant_id
+    cks.move(attempt, cs.AWAITING_PAYMENT)
     db.commit()
 
     return {
@@ -354,8 +406,32 @@ async def checkout_cart(
         "order_ids": [o.id for o in orders],
         "combined_total_kes": combined_total,
         "checkout_request_id": checkout_id,
+        "checkout_reference": attempt.reference,
         "payment_timing": "pay_now",
         "message": f"STK Push sent to {payload.phone_number} for KES {combined_total:,.0f}. Enter your PIN to complete payment.",
+    }
+
+
+def _replay_checkout(db, attempt):
+    """The answer to a checkout that was already made: no second order, no second hold."""
+    from app.models.order import Order
+    from app.services import checkout_states as cs
+    if attempt.status in (cs.FAILED, cs.EXPIRED):
+        raise HTTPException(
+            status_code=409,
+            detail="That checkout did not go through and its items were released. Please start a new checkout.")
+    ids = [r[0] for r in db.query(Order.id).filter(
+        Order.checkout_attempt_id == attempt.id).order_by(Order.id).all()]
+    return {
+        "success": True,
+        "replayed": True,
+        "order_ids": ids,
+        "combined_total_kes": float(attempt.amount_kes),
+        "checkout_request_id": attempt.checkout_request_id,
+        "checkout_reference": attempt.reference,
+        "payment_timing": attempt.payment_timing,
+        "status": attempt.status,
+        "message": "This checkout was already placed. No second order was created.",
     }
 
 # ── MY ORDERS ─────────────────────────────────────────────────────

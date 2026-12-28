@@ -41,9 +41,15 @@ def place_order(
     delivery_address: Optional[str] = None,
     notes:            Optional[str] = None,
     tier:             Optional[str] = None,
+    commit:           bool = True,
+    checkout_attempt_id: Optional[int] = None,
+    reserved_until    = None,
 ) -> Order:
     """
     Core order placement function.
+
+    commit=False leaves the transaction open for the caller (a cart checkout
+    places every order in one transaction so it is all or nothing).
 
     What happens step by step:
     1. Fetch the lot — confirm it exists
@@ -127,10 +133,15 @@ def place_order(
         delivery_address  = delivery_address,
         notes             = notes,
         status            = OrderStatus.PENDING_PAYMENT,
+        checkout_attempt_id = checkout_attempt_id,
+        reserved_until    = reserved_until,
         **priced,
     )
 
     db.add(order)
+    if not commit:
+        db.flush()
+        return order
     db.commit()
     db.refresh(order)
     return order

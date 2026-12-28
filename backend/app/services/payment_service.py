@@ -65,10 +65,16 @@ def create_payment_transaction(
     is_credit_sale:   bool = False,
     credit_due_date:  Optional[datetime] = None,
     notes:            Optional[str] = None,
+    manage_reservation: bool = True,
+    commit:           bool = True,
 ) -> PaymentTransaction:
     """
     Create a PaymentTransaction record for an order.
     Called before initiating STK Push or recording manual payment.
+
+    manage_reservation=False leaves order.reserved_until alone: a checkout
+    attempt owns the hold (and pay-on-delivery orders have none).
+    commit=False leaves the transaction open for the caller.
     """
     ref = generate_transaction_reference(db)
 
@@ -98,7 +104,7 @@ def create_payment_transaction(
     # Reservation expiry — 10 minutes for retail STK Push
     # Null for credit/institutional buyers
     reserved_until = None
-    if not is_credit_sale and payment_method == PaymentMethod.MPESA_STK:
+    if manage_reservation and not is_credit_sale and payment_method == PaymentMethod.MPESA_STK:
         reserved_until = datetime.now(timezone.utc) + timedelta(minutes=10)
 
     txn = PaymentTransaction(
@@ -139,6 +145,9 @@ def create_payment_transaction(
     if reserved_until:
         order.reserved_until = reserved_until
 
+    if not commit:
+        db.flush()
+        return txn
     db.commit()
     db.refresh(txn)
     return txn
@@ -334,11 +343,14 @@ def expire_stale_reservations(db: Session) -> int:
     Returns count of orders expired.
     """
     now     = datetime.now(timezone.utc)
+    # Orders that belong to a checkout attempt are released by
+    # checkout_service.expire_open_attempts; this handles the older ones.
     expired = db.query(Order).filter(
         Order.status         == OrderStatus.PENDING_PAYMENT,
         Order.reserved_until != None,
         Order.reserved_until <= now,
-    ).all()
+        Order.checkout_attempt_id == None,
+    ).with_for_update(skip_locked=True).all()
 
     count = 0
     for order in expired:

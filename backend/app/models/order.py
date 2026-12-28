@@ -73,6 +73,7 @@ class Order(Base):
     # When reservation expires — null = no expiry (institutional buyers)
     # Set to 30 minutes from placement for retail/STK Push orders
     reserved_until      = Column(DateTime(timezone=True), nullable=True)
+    checkout_attempt_id = Column(Integer, ForeignKey("checkout_attempts.id"), nullable=True, index=True)
 
     # Payment terms copied from buyer at time of order
     # 0 = prepay, 1 = same day, 3 = Net 3, 7 = Net 7

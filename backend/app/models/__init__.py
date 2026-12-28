@@ -8,6 +8,7 @@ from app.models.cold_storage import ColdStorageFacility
 from app.models.inventory_lot import InventoryLot
 from app.models.fish import FishListing
 from app.models.order import Order
+from app.models.checkout_attempt import CheckoutAttempt
 from app.models.payment import PaymentTransaction
 from app.models.obligation import Obligation, Allocation
 from app.models.pricing import (
