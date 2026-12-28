@@ -4,9 +4,7 @@ Pricing service: one quote, used by /quote, /fees, place_order and LPO.
 The arithmetic lives in pricing_rules.py. This file adds the database
 reads (policy, buyer tier) and shapes the result for callers.
 
-Switch: settings.PRICING_FEE_MODEL
-  "legacy" keeps the two old fee engines; callers use is_new_model().
-  "new"    routes everything through build_quote() below.
+This is the only fee rule. The two old fee engines were removed in Step 8.
 """
 import logging
 from decimal import Decimal
@@ -25,11 +23,6 @@ DEFAULT_COORDINATED = {
     "wholesale": {"seller_commission": "0.10", "buyer_fee": "0.03",
                   "min_fee_per_order_kes": None},
 }
-
-
-def is_new_model():
-    from app.config import settings
-    return (settings.PRICING_FEE_MODEL or "legacy").strip().lower() == "new"
 
 
 def _value(v):

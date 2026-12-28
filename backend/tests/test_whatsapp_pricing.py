@@ -8,21 +8,16 @@ from app.services import pricing_service as ps
 
 class PriceLine(unittest.TestCase):
     def setUp(self):
-        self._orig = (ps.is_new_model, ps.resolve_tier, ps.min_wholesale_kg, ps.wholesale_min_basket)
+        self._orig = (ps.resolve_tier, ps.min_wholesale_kg, ps.wholesale_min_basket)
         self.lot = NS(selling_price_per_kg=900, wholesale_price_per_kg=800)
 
     def tearDown(self):
-        ps.is_new_model, ps.resolve_tier, ps.min_wholesale_kg, ps.wholesale_min_basket = self._orig
+        ps.resolve_tier, ps.min_wholesale_kg, ps.wholesale_min_basket = self._orig
 
     def _on(self, tier):
-        ps.is_new_model = lambda: True
         ps.resolve_tier = lambda db, b, lot: tier
         ps.min_wholesale_kg = lambda db, lot: 5
         ps.wholesale_min_basket = lambda db: 12000
-
-    def test_legacy_shows_retail(self):
-        ps.is_new_model = lambda: False
-        self.assertEqual(wp.price_line(None, NS(id=1), self.lot), "KES 900/kg")
 
     def test_unknown_buyer_sees_retail_only(self):
         self._on("wholesale")

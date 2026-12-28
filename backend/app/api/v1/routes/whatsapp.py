@@ -801,15 +801,11 @@ async def route_buyer_message(
             ).first()
 
             if not buyer:
-                # Same total the website would quote (fees included) when the
-                # new pricing rule is on; the plain fish value otherwise.
-                if pricing_service.is_new_model():
-                    try:
-                        q = pricing_service.build_quote(db, lot, float(quantity), None)
-                        price_text = whatsapp_pricing.order_summary(q)
-                    except Exception:
-                        price_text = f"• Total: KES {quantity * lot.selling_price_per_kg:,.0f}\n"
-                else:
+                # Same total the website would quote (fees included)
+                try:
+                    q = pricing_service.build_quote(db, lot, float(quantity), None)
+                    price_text = whatsapp_pricing.order_summary(q)
+                except Exception:
                     price_text = f"• Total: KES {quantity * lot.selling_price_per_kg:,.0f}\n"
                 await send_text(from_phone,
                     "📋 *Order Request Received*\n\n"
@@ -839,7 +835,7 @@ async def route_buyer_message(
                 # The price and total come from the order itself, so a
                 # wholesale buyer sees the wholesale price they were charged.
                 hint = ""
-                if pricing_service.is_new_model() and getattr(order, "price_tier", None) != "wholesale":
+                if getattr(order, "price_tier", None) != "wholesale":
                     try:
                         hint = whatsapp_pricing.wholesale_hint(
                             pricing_service.build_quote(db, lot, float(quantity), buyer.id))

@@ -6,8 +6,7 @@ approved for wholesale sees their own wholesale price (never anyone
 else's), and every order goes through pricing_service so the total on
 WhatsApp is the total on the website. Everyone else sees retail.
 
-Nothing here changes prices. It only words them. In the legacy fee model
-(PRICING_FEE_MODEL=legacy) every function returns the old plain wording.
+Nothing here changes prices. It only words them.
 """
 
 
@@ -22,7 +21,7 @@ def price_line(db, buyer, lot):
     """
     from app.services import pricing_service
     retail = f"KES {lot.selling_price_per_kg}/kg"
-    if not pricing_service.is_new_model() or buyer is None:
+    if buyer is None:
         return retail
     if pricing_service.resolve_tier(db, buyer.id, lot) != "wholesale":
         return retail

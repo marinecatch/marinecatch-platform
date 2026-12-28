@@ -75,7 +75,7 @@ class Settings(BaseSettings):
     #   "legacy" = the two old fee engines, exactly as before (default)
     #   "new"    = the single rule in app/services/pricing_service.py
     # Flip with PRICING_FEE_MODEL=new in /home/ubuntu/.env, then restart.
-    PRICING_FEE_MODEL:    str = "legacy"
+    PRICING_FEE_MODEL:    str = "new"   # no longer used; kept so an old .env line is accepted
 
     # Pricing: what happens when a price is set below the cost floor.
     #   "off"     = no check

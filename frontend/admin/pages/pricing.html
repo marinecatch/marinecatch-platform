@@ -180,17 +180,13 @@ async function load() {
 
 function renderLive() {
     const l = SETTINGS.live;
-    const model = l.fee_model === 'new'
-        ? '<span class="badge badge-success">NEW fee rule</span>'
-        : '<span class="badge badge-warning">LEGACY fees (old engines)</span>';
     const enf = {off:'badge-neutral', warn:'badge-warning', enforce:'badge-success'}[l.enforcement] || 'badge-neutral';
     document.getElementById('live').innerHTML = `
         <div style="display:flex;gap:24px;flex-wrap:wrap;align-items:center">
-            <div>Fee rule: ${model}</div>
             <div>Price floor: <span class="badge ${enf}">${esc(l.enforcement.toUpperCase())}</span></div>
         </div>
         <p style="font-size:12px;color:var(--text-light);margin-top:10px">${esc(l.note)}
-            Use PRICING_FEE_MODEL (legacy or new) and PRICING_ENFORCEMENT (off, warn or enforce).</p>`;
+            Use PRICING_ENFORCEMENT (off, warn or enforce).</p>`;
 }
 
 function field(id, label, value, step, suffix) {

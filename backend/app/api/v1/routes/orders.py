@@ -211,10 +211,6 @@ def cart_quote(
     """
     from app.services import pricing_service
     cart_lines = pricing_service.load_cart_lots(db, payload.items)
-    if not pricing_service.is_new_model():
-        raise HTTPException(
-            status_code=400,
-            detail="Cart pricing is not switched on yet (PRICING_FEE_MODEL)")
     priced = pricing_service.price_cart(db, current_user.id, cart_lines)
     return {
         "basket": priced["basket"],
@@ -254,15 +250,13 @@ async def checkout_cart(
     if not payload.items:
         raise HTTPException(status_code=400, detail="Cart is empty")
 
-    # With the new pricing rule, the whole cart is checked and priced first
+    # The whole cart is checked and priced first
     # (stock, minimum kg, basket value), so a problem on any line stops
     # checkout before anything is reserved.
     from app.services import pricing_service
-    tiers = [None] * len(payload.items)
-    if pricing_service.is_new_model():
-        cart_lines = pricing_service.load_cart_lots(db, payload.items)
-        priced = pricing_service.price_cart(db, current_user.id, cart_lines)
-        tiers = [ln["tier"] for ln in priced["lines"]]
+    cart_lines = pricing_service.load_cart_lots(db, payload.items)
+    priced = pricing_service.price_cart(db, current_user.id, cart_lines)
+    tiers = [ln["tier"] for ln in priced["lines"]]
 
     # All or nothing: if any line fails part-way, the orders already made
     # are cancelled (which releases their stock) and the error is returned.

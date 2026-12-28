@@ -1,8 +1,8 @@
 # app/api/v1/routes/pricing.py
 #
 # Admin: view and edit the pricing settings (policy rows, product rules,
-# standard lane cost). Which fee rule is live (PRICING_FEE_MODEL) and the
-# floor mode (PRICING_ENFORCEMENT) are environment settings; they are
+# standard lane cost). The floor mode (PRICING_ENFORCEMENT) is an
+# environment setting; it is
 # shown here but changed in /home/ubuntu/.env.
 
 from datetime import datetime, timezone
@@ -112,9 +112,8 @@ def get_pricing_settings(current_user=Depends(get_current_user),
     lanes = db.query(CostLane).order_by(CostLane.code).all()
     return {
         "live": {
-            "fee_model": (settings.PRICING_FEE_MODEL or "legacy").lower(),
             "enforcement": pricing_service.enforcement_mode(),
-            "note": "These two are set in the server .env file, not here.",
+            "note": "The price floor mode is set in the server .env file, not here.",
         },
         "policies": [_policy_row(p) for p in policies],
         "product_rules": [_rule_row(r) for r in rules],

@@ -24,12 +24,10 @@ from app.services.inventory_service import (
     get_available_lots,
     get_lot_by_id,
     get_lots_by_fisher,
-    calculate_order_value,
     reserve_stock,
     release_stock,
 )
 from app.api.v1.routes.users import get_current_user
-from app.services.fee_service import calculate_full_fee_breakdown
 from app.services import pricing_service
 from types import SimpleNamespace
 from datetime import datetime, timezone
@@ -739,18 +737,9 @@ def get_lot_quote(
             )
         )
 
-    if pricing_service.is_new_model():
-        return pricing_service.build_quote(
-            db, lot, quantity_kg,
-            buyer_id=current_user.id if current_user else None)
-
-    breakdown = calculate_full_fee_breakdown(
-        lot=lot,
-        quantity_kg=quantity_kg,
-    )
-    # The buyer page reads this at the top level
-    breakdown["total_buyer_pays_kes"] = breakdown["totals"]["total_buyer_pays_kes"]
-    return breakdown
+    return pricing_service.build_quote(
+        db, lot, quantity_kg,
+        buyer_id=current_user.id if current_user else None)
 
 # ── INTERNAL — reserve stock for an order ─────────────────────────
 @router.post("/{lot_id}/reserve")
@@ -840,18 +829,9 @@ def get_fee_breakdown(
             detail=f"Only {lot.available_kg}kg available"
         )
 
-    if pricing_service.is_new_model():
-        return pricing_service.build_quote(
-            db, lot, quantity_kg, storage_days=storage_days,
-            buyer_id=current_user.id if current_user else None)
-
-    return calculate_full_fee_breakdown(
-        lot=                  lot,
-        quantity_kg=          quantity_kg,
-        storage_days=         storage_days,
-        delivery_distance_km= delivery_distance_km,
-        is_export_grade=      is_export_grade,
-    )
+    return pricing_service.build_quote(
+        db, lot, quantity_kg, storage_days=storage_days,
+        buyer_id=current_user.id if current_user else None)
     from pydantic import BaseModel
 
 class LotUpdateRequest(BaseModel):
