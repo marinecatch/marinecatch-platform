@@ -46,6 +46,7 @@
         .lot-row p { font-size:13px; color:#718096; margin-top:4px; }
         .badge-status { padding:3px 10px; border-radius:20px; font-size:11px; font-weight:600; }
         .badge-available { background:#c6f6d5; color:#276749; }
+        .badge-withdrawn { background:#feebc8; color:#9c4221; }
         .badge-sold { background:#fed7d7; color:#742a2a; }
         .badge-reserved { background:#fefcbf; color:#744210; }
         .badge-pending { background:#fefcbf; color:#744210; }
@@ -765,7 +766,7 @@ async function loadMyLots() {
         const data = await res.json();
         const lots = data.lots || [];
 
-        document.getElementById('s-lots').textContent  = data.total_lots || 0;
+        document.getElementById('s-lots').textContent  = (data.listed_lots !== undefined ? data.listed_lots : data.total_lots) || 0;
         document.getElementById('s-kg').textContent    = (data.total_available_kg || 0) + 'kg';
         document.getElementById('s-value').textContent = 'KES ' + (data.total_value_kes || 0).toLocaleString();
 
@@ -784,8 +785,9 @@ async function loadMyLots() {
                         <p>Weight: ${lot.weight_kg}kg &nbsp;|&nbsp; Available: ${lot.available_kg}kg &nbsp;|&nbsp; Reserved: ${lot.reserved_kg}kg</p>
                         <p>Price: KES ${lot.selling_price_per_kg?.toLocaleString()}/kg &nbsp;|&nbsp; Catch: ${lot.catch_date || '—'}</p>
                         <p style="font-size:12px; margin-top:4px; color:#a0aec0">${lot.lot_number}</p>
+                        ${lot.display_status === 'withdrawn' ? '<p style="font-size:12px; margin-top:4px; color:#c05621">Withdrawn: buyers cannot see this lot. Use Manage to list it again.</p>' : ''}
                     </div>
-                    <span class="badge-status badge-${lot.lot_status}">${lot.lot_status?.replace('_',' ')}</span>
+                    <span class="badge-status badge-${lot.display_status || lot.lot_status}">${(lot.display_status || lot.lot_status)?.replace('_',' ')}</span>
                 </div>
                 ${insp ? `
                 <div style="margin-top:10px; padding-top:10px; border-top:1px solid #f7fafc; font-size:13px;">

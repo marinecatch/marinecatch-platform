@@ -435,7 +435,13 @@ def get_lots_by_fisher(
     if not include_sold:
         query = query.filter(InventoryLot.is_active == True)
 
-    return query.order_by(InventoryLot.created_at.desc()).all()
+    lots = query.order_by(InventoryLot.created_at.desc()).all()
+    if not include_sold:
+        # sold, closed or spoiled lots are history, shown only on request;
+        # withdrawn lots stay visible so the owner can list them again
+        from app.services.lot_display import is_finished
+        lots = [l for l in lots if not is_finished(l)]
+    return lots
 
 
 # ── CALCULATE ORDER VALUE ─────────────────────────────────────────

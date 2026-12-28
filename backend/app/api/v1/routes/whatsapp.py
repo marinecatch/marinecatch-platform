@@ -602,9 +602,11 @@ async def route_fisher_message(
 
 def _stock_labels(db, limit=8):
     """Species (and form) names of what is listed, for the menu."""
+    from app.services.inventory_service import get_available_lots
     try:
         lots = get_available_lots(db, limit=50)
-    except Exception:
+    except Exception as e:
+        print(f"menu stock list failed: {e}")
         return []
     labels = []
     for lot in lots:

@@ -663,16 +663,21 @@ def get_my_lots(
     Fisher or supplier sees all their inventory lots.
     Shows earnings summary.
     """
+    from app.services.lot_display import is_listed, display_status
     lots = get_lots_by_fisher(db, current_user.id, include_sold)
 
-    total_available_kg    = sum(l.available_kg for l in lots)
+    # Totals count only stock buyers can actually buy: withdrawn, sold or
+    # spoiled lots are not "listed".
+    listed = [l for l in lots if is_listed(l)]
+    total_available_kg    = sum(l.available_kg for l in listed)
     total_value_available = sum(
-        l.available_kg * l.selling_price_per_kg for l in lots
+        l.available_kg * l.selling_price_per_kg for l in listed
     )
 
     return {
         "fisher":               current_user.name,
         "total_lots":           len(lots),
+        "listed_lots":          len(listed),
         "total_available_kg":   round(total_available_kg, 2),
         "total_value_kes":      round(total_value_available, 2),
         "lots": [
@@ -686,6 +691,9 @@ def get_my_lots(
                 "reserved_kg":      l.reserved_kg,
                 "selling_price_per_kg": l.selling_price_per_kg,
                 "lot_status":       l.lot_status,
+                "visibility":       l.visibility,
+                "is_listed":        is_listed(l),
+                "display_status":   display_status(l),
                 "catch_date":       l.catch_date,
                 "estimated_expiry": l.estimated_expiry,
                 "image_count":      image_service.lot_image_payload(db, l)["image_count"],
