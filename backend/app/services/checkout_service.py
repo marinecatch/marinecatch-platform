@@ -57,10 +57,13 @@ def release_core(attempt, orders, txns, release_stock, final_state, reason, k):
     for o in orders:
         if o.status != k.order_pending:
             continue                      # already cancelled, paid or delivered
+        if getattr(o, "stock_settled_at", None) is not None:
+            continue                      # its hold already ended
         release_stock(o.lot_id, o.quantity_kg)
         o.status = k.order_cancelled
         o.updated_by = "system"
         o.reserved_until = None
+        o.stock_settled_at = datetime.now(timezone.utc)
         released.append(o.id)
     unpaid_state = k.txn_failed if final_state == cs.FAILED else k.txn_expired
     for t in txns:

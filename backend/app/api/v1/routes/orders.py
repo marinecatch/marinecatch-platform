@@ -54,7 +54,10 @@ def track_order_public(
     from app.models.user import User
     from app.models.transport_job import TransportJob
     from app.models.custody_event import CustodyEvent
-    from app.models.trade_receivable import TradeReceivable
+    from app.models.obligation import Obligation
+    from app.models.payment import PaymentTransaction, PaymentStatus, PaymentDirection
+    from app.services.order_rules import tracking_payment_status
+    from sqlalchemy import func
 
     order = db.query(Order).filter(Order.id == order_id).first()
     if not order:
@@ -79,10 +82,15 @@ def track_order_public(
         CustodyEvent.event_at.asc()
     ).all() if jobs else []
 
-    # Get payment status
-    receivable = db.query(TradeReceivable).filter(
-        TradeReceivable.order_id == order_id
-    ).first()
+    # Payment status comes from the ledger and the money actually received,
+    # not from the old hand-entered receivables table.
+    sale = db.query(Obligation).filter(
+        Obligation.order_id == order_id, Obligation.basis == "sale",
+        Obligation.status != "cancelled").first()
+    paid_total = db.query(func.coalesce(func.sum(PaymentTransaction.total_amount), 0)).filter(
+        PaymentTransaction.order_id == order_id,
+        PaymentTransaction.payment_direction == PaymentDirection.INBOUND,
+        PaymentTransaction.payment_status == PaymentStatus.PAID).scalar()
 
     status_timeline = {
         "pending_payment": 1, "confirmed": 2, "preparing": 3,
@@ -99,7 +107,8 @@ def track_order_public(
         "current_step": current_step,
         "delivery_address": order.delivery_address,
         "created_at":   order.created_at,
-        "payment_status": receivable.status if receivable else "pending",
+        "payment_status": tracking_payment_status(
+            order.status, sale.status if sale else None, float(paid_total or 0), order.total_kes),
         "jobs": [
             {
                 "job_type":    j.job_type,

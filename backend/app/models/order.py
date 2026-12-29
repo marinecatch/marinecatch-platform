@@ -74,6 +74,8 @@ class Order(Base):
     # Set to 30 minutes from placement for retail/STK Push orders
     reserved_until      = Column(DateTime(timezone=True), nullable=True)
     checkout_attempt_id = Column(Integer, ForeignKey("checkout_attempts.id"), nullable=True, index=True)
+    # When the stock hold ended (released on cancel, or deducted on delivery). Set once.
+    stock_settled_at    = Column(DateTime(timezone=True), nullable=True)
 
     # Payment terms copied from buyer at time of order
     # 0 = prepay, 1 = same day, 3 = Net 3, 7 = Net 7

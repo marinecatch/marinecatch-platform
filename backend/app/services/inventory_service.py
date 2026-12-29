@@ -399,26 +399,35 @@ def release_stock(
 def deduct_stock(
     db: Session,
     lot_id: int,
-    quantity_kg: float
+    quantity_kg: float,
+    commit: bool = True,
 ) -> InventoryLot:
     """
     Permanently deduct stock after confirmed delivery.
-    Reduces reserved_kg (not available_kg — already reduced on reserve).
-    Marks lot as SOLD if nothing left.
+    Reduces reserved_kg (not available_kg: that was reduced on reserve).
+    Marks the lot SOLD when nothing is left. Callers that must not deduct
+    twice should go through order_rules.end_hold, which records it on the order.
     """
-    lot = get_lot_by_id(db, lot_id)
+    lot = db.query(InventoryLot).filter(
+        InventoryLot.id == lot_id
+    ).with_for_update().first()
     if not lot:
         raise HTTPException(status_code=404, detail="Lot not found")
 
     lot.reserved_kg = max(0, lot.reserved_kg - quantity_kg)
 
-    # Mark as sold if both available and reserved are zero
     if lot.available_kg <= 0 and lot.reserved_kg <= 0:
         lot.lot_status = LotStatus.SOLD
         lot.is_active  = False
+    elif lot.lot_status in (LotStatus.RESERVED, LotStatus.PARTIALLY_SOLD, LotStatus.AVAILABLE):
+        # what is left is either still held for other orders or free to sell
+        if lot.available_kg > 0:
+            lot.lot_status = (LotStatus.PARTIALLY_SOLD if lot.reserved_kg > 0
+                              else LotStatus.AVAILABLE)
 
-    db.commit()
-    db.refresh(lot)
+    if commit:
+        db.commit()
+        db.refresh(lot)
     return lot
 
 

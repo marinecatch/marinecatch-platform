@@ -214,3 +214,89 @@ def pay_obligation(db: Session, obligation_id: int, amount, method: str,
     db.refresh(ob)
     refresh_scores_safely(db, [ob.counterparty_user_id])
     return ob, txn
+
+# ── CHECK AND REPAIR ──────────────────────────────────────────────
+
+def check_ledger(db: Session, repair: bool = False, limit: int = 1000) -> dict:
+    """
+    Compare every order's obligations and allocations with what its payments
+    say they should be. With repair=True, fix what running the ledger sync
+    again can fix (missing debts, missing allocations, wrong status).
+    Differences in amounts need a person and are only reported.
+    """
+    from decimal import Decimal
+    from app.services.ledger_check import compare_order, repairable
+
+    orders = db.query(Order).order_by(Order.id.desc()).limit(limit).all()
+    report, fixed = [], 0
+    for order in orders:
+        lot = db.query(InventoryLot).filter(InventoryLot.id == order.lot_id).first()
+        payments = db.query(PaymentTransaction).filter(
+            PaymentTransaction.order_id == order.id,
+            PaymentTransaction.payment_direction == PaymentDirection.INBOUND,
+        ).order_by(PaymentTransaction.id).all()
+        expected = plan_order_ledger(
+            order.status, order.total_kes, order.net_to_fisher_kes,
+            lot.ownership_type if lot else None, payments)
+
+        actual = {}
+        for ob in db.query(Obligation).filter(
+                Obligation.order_id == order.id, Obligation.status != "cancelled").all():
+            alloc = db.query(func.coalesce(func.sum(Allocation.amount), 0)).filter(
+                Allocation.obligation_id == ob.id).scalar()
+            actual[ob.basis] = {"amount": ob.amount, "status": ob.status,
+                                "allocated": Decimal(str(alloc))}
+
+        issues = compare_order(order.status, expected, actual)
+        if not issues:
+            continue
+        if repair and repairable(issues):
+            try:
+                sync_order_ledger(db, order.id)
+                db.commit()
+                fixed += 1
+            except Exception:
+                db.rollback()
+                logger.exception("Ledger repair failed for order %s", order.id)
+        report.append({"order_id": order.id, "issues": [
+            {"basis": b, "code": c, "message": m} for b, c, m in issues]})
+    return {"orders_checked": len(orders), "orders_with_issues": len(report),
+            "orders_repaired": fixed, "issues": report}
+
+
+def check_lot_stock(db: Session, repair: bool = False) -> dict:
+    """
+    Compare each lot's reserved_kg with the orders that still hold fish on it.
+    Repair only lowers reserved_kg (fish that was delivered or cancelled but
+    never taken off the books); a lot that holds LESS than its orders need is
+    reported and left for a person.
+    """
+    from app.models.inventory_lot import LotStatus
+    from app.services import order_rules
+    from app.services.ledger_check import lot_reserved_drift
+
+    orders = db.query(Order).filter(Order.lot_id != None).all()   # noqa: E711
+    expected = order_rules.expected_reserved(orders)
+    lots = db.query(InventoryLot).filter(
+        (InventoryLot.reserved_kg > 0) | (InventoryLot.id.in_(list(expected) or [0]))).all()
+    drift = lot_reserved_drift(lots, expected)
+
+    out, fixed = [], 0
+    by_id = {l.id: l for l in lots}
+    for lot_id, have, want in drift:
+        action = "report_only"
+        if repair and have > want:
+            lot = by_id[lot_id]
+            lot.reserved_kg = want
+            if lot.available_kg <= 0 and want <= 0:
+                lot.lot_status = LotStatus.SOLD
+                lot.is_active = False
+            elif lot.lot_status in (LotStatus.RESERVED, LotStatus.PARTIALLY_SOLD) and lot.available_kg > 0:
+                lot.lot_status = LotStatus.PARTIALLY_SOLD if want > 0 else LotStatus.AVAILABLE
+            fixed += 1
+            action = "reserved_lowered"
+        out.append({"lot_id": lot_id, "reserved_kg": have,
+                    "should_be_kg": want, "action": action})
+    if fixed:
+        db.commit()
+    return {"lots_with_drift": len(out), "lots_repaired": fixed, "lots": out}

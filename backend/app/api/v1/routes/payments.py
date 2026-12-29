@@ -184,6 +184,27 @@ def admin_resolve_callback(
     return {"success": True}
 
 
+# ── LEDGER AND STOCK CHECK (admin) ───────────────────────────────
+
+@router.get("/admin/ledger-check")
+def admin_ledger_check(
+    repair: bool = False,
+    current_user = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Compare buyer receivables, supplier payables and each lot's reserved stock
+    with the orders and payments behind them. repair=true fixes what can be
+    fixed safely (missing ledger entries, reserved stock that was never released).
+    Nothing is changed without repair=true.
+    """
+    if current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Only admin can run the ledger check")
+    from app.services.ledger_service import check_ledger, check_lot_stock
+    return {"ledger": check_ledger(db, repair=repair),
+            "stock": check_lot_stock(db, repair=repair)}
+
+
 # ── M-PESA B2C CALLBACKS (no auth — Safaricom calls these) ──────
 
 @router.post("/mpesa/b2c/result")

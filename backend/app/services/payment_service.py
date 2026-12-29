@@ -436,9 +436,11 @@ def expire_stale_reservations(db: Session) -> int:
 
     count = 0
     for order in expired:
-        # Release inventory
-        if order.lot_id and order.quantity_kg:
-            release_stock(db, order.lot_id, order.quantity_kg)
+        # Release inventory (once)
+        if order.stock_settled_at is None:
+            if order.lot_id and order.quantity_kg:
+                release_stock(db, order.lot_id, order.quantity_kg)
+            order.stock_settled_at = now
 
         # Cancel order
         order.status = OrderStatus.CANCELLED
@@ -483,7 +485,7 @@ def confirm_payment_manually(
     (phone orders, WhatsApp, LPO, or any order where payment
     happened outside the app).
     """
-    order = db.query(Order).filter(Order.id == order_id).first()
+    order = db.query(Order).filter(Order.id == order_id).with_for_update().first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
 
@@ -493,7 +495,24 @@ def confirm_payment_manually(
             detail="Cannot confirm payment for a cancelled order"
         )
 
+    # An order inside a live M-Pesa checkout is waiting for the buyer's PIN.
+    # Confirming it by hand now could be followed by a second, real payment.
+    if order.checkout_attempt_id:
+        from app.models.checkout_attempt import CheckoutAttempt
+        att = db.query(CheckoutAttempt).filter(
+            CheckoutAttempt.id == order.checkout_attempt_id).first()
+        if att and att.status in ("stk_initiated", "awaiting_payment"):
+            raise HTTPException(
+                status_code=400,
+                detail=("This order is part of an M-Pesa checkout that is still waiting "
+                        "for the buyer. Wait for it to be paid or to expire, then try again.")
+            )
+
     txn = get_payment_by_order(db, order_id)
+
+    # Confirming twice must not rewrite a payment that is already recorded
+    if txn and txn.payment_status == PaymentStatus.PAID:
+        return txn
 
     method_map = {
         "cash":          (PaymentMethod.CASH, PaymentChannel.CASH),

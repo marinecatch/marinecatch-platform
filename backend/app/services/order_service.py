@@ -30,6 +30,7 @@ from app.services.inventory_service import (
     release_stock,
 )
 from app.services.ledger_service import sync_ledger_safely
+from app.services import order_rules
 from app.services import pricing_service
 
 # ── PLACE ORDER ───────────────────────────────────────────────────
@@ -190,29 +191,41 @@ def get_orders_by_lot(db: Session, lot_id: int) -> List[Order]:
 
 
 # ── CANCEL ORDER ──────────────────────────────────────────────────
+def _get_order_locked(db: Session, order_id: int) -> Order:
+    """Fetch one order and lock its row, so two requests cannot change it at once."""
+    order = db.query(Order).filter(Order.id == order_id).with_for_update().first()
+    if not order:
+        raise HTTPException(status_code=404, detail=f"Order {order_id} not found")
+    return order
+
+
+def _apply_stock(db: Session, order: Order, new_status) -> None:
+    """Deliver = deduct, cancel = release; once per order. Does not commit."""
+    from app.services.inventory_service import deduct_stock
+    order_rules.apply_status_stock(
+        order, new_status,
+        release_fn=lambda lot_id, kg: release_stock(db, lot_id, kg),
+        deduct_fn=lambda lot_id, kg: deduct_stock(db, lot_id, kg, commit=False),
+    )
+
+
 def cancel_order(
     db:         Session,
     order_id:   int,
     cancelled_by: str = "buyer",
 ) -> Order:
     """
-    Cancel an order and release reserved stock.
+    Cancel an order and release its reserved stock, exactly once.
 
-    Only allowed if order has not been dispatched.
-    Once fish is in transit, cancellation needs admin intervention.
-
-    Real world:
-    Hotel cancels order before pickup arranged.
-    Stock goes back to available for other buyers.
+    Only allowed before dispatch. Once fish is in transit or delivered,
+    cancelling needs admin intervention (a refund, not a stock release).
     """
-    order = get_order(db, order_id)
+    order = _get_order_locked(db, order_id)
 
-    # Cannot cancel if already dispatched or delivered
-    if order.status in [
-        OrderStatus.DISPATCHED,
-        OrderStatus.DELIVERED,
-        OrderStatus.COMPLETED,
-    ]:
+    if order.status == OrderStatus.CANCELLED:
+        raise HTTPException(status_code=400, detail="Order is already cancelled")
+
+    if not order_rules.can_cancel(order.status):
         raise HTTPException(
             status_code=400,
             detail=(
@@ -221,18 +234,7 @@ def cancel_order(
             )
         )
 
-    # Already cancelled
-    if order.status == OrderStatus.CANCELLED:
-        raise HTTPException(
-            status_code=400,
-            detail="Order is already cancelled"
-        )
-
-    # Release the reserved stock back to available
-    if order.lot_id and order.quantity_kg:
-        release_stock(db, order.lot_id, order.quantity_kg)
-
-    # Update order status
+    _apply_stock(db, order, OrderStatus.CANCELLED)
     order.status     = OrderStatus.CANCELLED
     order.updated_by = cancelled_by
 
@@ -258,7 +260,7 @@ def confirm_order(
     For now: admin confirms after verifying payment
     was received (cash or manual M-Pesa check).
     """
-    order = get_order(db, order_id)
+    order = _get_order_locked(db, order_id)
 
     if order.status != OrderStatus.PENDING_PAYMENT:
         raise HTTPException(
@@ -291,37 +293,9 @@ def update_order_status(
     Validates status transitions — prevents jumping
     from PENDING_PAYMENT directly to COMPLETED.
     """
-    order = get_order(db, order_id)
+    order = _get_order_locked(db, order_id)
 
-    # Define allowed transitions
-    allowed_transitions = {
-        OrderStatus.PENDING_PAYMENT: [
-            OrderStatus.CONFIRMED,
-            OrderStatus.CANCELLED,
-            OrderStatus.PAYMENT_FAILED,
-        ],
-        OrderStatus.CONFIRMED: [
-            OrderStatus.PREPARING,
-            OrderStatus.CANCELLED,
-        ],
-        OrderStatus.PREPARING: [
-            OrderStatus.DISPATCHED,
-            OrderStatus.CANCELLED,
-        ],
-        OrderStatus.DISPATCHED: [
-            OrderStatus.DELIVERED,
-        ],
-        OrderStatus.DELIVERED: [
-            OrderStatus.COMPLETED,
-            OrderStatus.REFUNDED,
-        ],
-        OrderStatus.PAYMENT_FAILED: [
-            OrderStatus.CANCELLED,
-            OrderStatus.PENDING_PAYMENT,
-        ],
-    }
-
-    allowed = allowed_transitions.get(order.status, [])
+    allowed = [OrderStatus(x) for x in order_rules.allowed_next(order.status)]
     if new_status not in allowed:
         raise HTTPException(
             status_code=400,
@@ -332,6 +306,8 @@ def update_order_status(
             )
         )
 
+    # Delivered deducts the stock for good; cancelled releases it. Once each.
+    _apply_stock(db, order, new_status)
     order.status     = new_status
     order.updated_by = updated_by
 
