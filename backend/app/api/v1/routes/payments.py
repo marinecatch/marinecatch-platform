@@ -11,7 +11,8 @@
 #   GET  /payments/order/{order_id}  → get payment status for an order
 #   POST /payments/expire            → admin manually triggers expiry check
 
-from fastapi import APIRouter, Depends, Request, HTTPException
+from datetime import datetime, timezone
+from fastapi import APIRouter, Depends, Request, HTTPException, Query
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 from typing import Optional
@@ -131,6 +132,56 @@ async def mpesa_callback(
 
     # Always return success to Safaricom
     return {"ResultCode": 0, "ResultDesc": "Accepted"}
+
+
+# ── QUARANTINED CALLBACKS (admin) ────────────────────────────────
+
+@router.get("/admin/callbacks")
+def admin_list_callbacks(
+    outcome: str = "quarantined",
+    include_resolved: bool = False,
+    current_user = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """M-Pesa callbacks that did not match what we expected, newest first."""
+    if current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Only admin can view callbacks")
+    from app.models.mpesa_callback import MpesaCallback
+    q = db.query(MpesaCallback).filter(MpesaCallback.outcome == outcome)
+    if not include_resolved:
+        q = q.filter(MpesaCallback.resolved_at == None)   # noqa: E711
+    rows = q.order_by(MpesaCallback.id.desc()).limit(200).all()
+    return [{
+        "id": r.id, "created_at": r.created_at, "receipt": r.receipt,
+        "amount_kes": float(r.amount_kes) if r.amount_kes is not None else None,
+        "checkout_request_id": r.checkout_request_id, "attempt_id": r.attempt_id,
+        "phone": r.phone_masked, "reason": r.reason,
+        "resolved_at": r.resolved_at, "resolved_by": r.resolved_by,
+        "resolution_note": r.resolution_note,
+    } for r in rows]
+
+
+@router.post("/admin/callbacks/{callback_id}/resolve")
+def admin_resolve_callback(
+    callback_id: int,
+    note: str = Query(..., min_length=3),
+    current_user = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Mark a quarantined callback as dealt with (refund sent, order fixed by hand, ...)."""
+    if current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Only admin can resolve callbacks")
+    from app.models.mpesa_callback import MpesaCallback
+    row = db.query(MpesaCallback).filter(MpesaCallback.id == callback_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Callback not found")
+    if row.resolved_at:
+        raise HTTPException(status_code=400, detail="Already resolved")
+    row.resolved_at = datetime.now(timezone.utc)
+    row.resolved_by = current_user.name
+    row.resolution_note = note
+    db.commit()
+    return {"success": True}
 
 
 # ── M-PESA B2C CALLBACKS (no auth — Safaricom calls these) ──────

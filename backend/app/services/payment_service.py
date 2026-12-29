@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from fastapi import HTTPException
 from datetime import datetime, timezone, timedelta
 from typing import Optional
+import logging
 import random
 import string
 
@@ -34,6 +35,8 @@ from app.services.settlement_rules import (
     split_sale, may_queue_payout, may_confirm_order
 )
 from app.services.ledger_service import sync_ledger_safely
+
+logger = logging.getLogger(__name__)
 
 
 # ── TRANSACTION REFERENCE GENERATOR ──────────────────────────────
@@ -201,89 +204,168 @@ async def initiate_stk_push(
 
 
 # ── HANDLE M-PESA CALLBACK ────────────────────────────────────────
+def _v(x):
+    return getattr(x, "value", x)
+
+
+def _mask_phone(phone):
+    phone = str(phone or "")
+    return ("*" * max(len(phone) - 4, 0)) + phone[-4:] if phone else None
+
+
 def handle_mpesa_callback(
     db:       Session,
     callback: dict,
 ) -> dict:
     """
-    Process callback from Safaricom after STK Push.
-    Safaricom sends this to your MPESA_CALLBACK_URL.
+    Process a callback from Safaricom after an STK Push.
 
-    ResultCode 0 = success
-    ResultCode 1 = insufficient funds
-    ResultCode 1032 = user cancelled
-    ResultCode 1037 = timeout
+    A successful callback is not the same as a reconciled order. Orders are
+    confirmed only when the callback matches the checkout we are waiting on:
+    right checkout ID, still awaiting payment, receipt not seen before, and
+    the amount equal to what we asked for. Anything else is stored as
+    'quarantined' in mpesa_callbacks for an admin and never confirms an order.
+    Repeating a callback changes nothing (the receipt is unique).
+
+    ResultCode 0 = success, 1 = insufficient funds,
+    1032 = user cancelled, 1037 = timeout.
     """
-    stk_callback = callback.get("Body", {}).get("stkCallback", {})
-    result_code  = stk_callback.get("ResultCode")
-    checkout_id  = stk_callback.get("CheckoutRequestID")
+    from sqlalchemy.exc import IntegrityError
+    from app.models.checkout_attempt import CheckoutAttempt
+    from app.models.mpesa_callback import MpesaCallback
+    from app.services import checkout_service as cks
+    from app.services import checkout_states as cs
+    from app.services import callback_rules as rules
 
-    # Find ALL transactions sharing this checkout ID — a cart
-    # checkout creates one PaymentTransaction per order, all
-    # sharing one CheckoutRequestID from a single combined STK Push.
-    txns = db.query(PaymentTransaction).filter(
-        PaymentTransaction.checkout_request_id == checkout_id
-    ).all()
+    stk = callback.get("Body", {}).get("stkCallback", {})
+    result_code = stk.get("ResultCode")
+    checkout_id = stk.get("CheckoutRequestID")
+    items = stk.get("CallbackMetadata", {}).get("Item", []) or []
+    meta = {i.get("Name"): i.get("Value") for i in items if isinstance(i, dict)}
+    receipt = meta.get("MpesaReceiptNumber")
+    paid_amount = meta.get("Amount")
 
-    if not txns:
-        return {"status": "ignored", "reason": "transaction not found"}
-
-    if result_code == 0:
-        # Payment successful
-        metadata = stk_callback.get("CallbackMetadata", {}).get("Item", [])
-        meta = {item["Name"]: item.get("Value") for item in metadata}
-        receipt = meta.get("MpesaReceiptNumber")
-
-        for txn in txns:
-            # Repeated callback: this payment is already recorded
-            if txn.payment_status == PaymentStatus.PAID:
-                continue
-
-            txn.mpesa_receipt_number = receipt
-            txn.payment_status       = PaymentStatus.PAID
-            txn.paid_at              = datetime.now(timezone.utc)
-
-            order = db.query(Order).filter(Order.id == txn.order_id).first()
-            if order:
-                if may_queue_payout(txn.supplier_amount, txn.payout_status, order.status):
-                    txn.payout_status = PayoutStatus.PENDING
-                if may_confirm_order(order.status):
-                    order.status  = OrderStatus.CONFIRMED
-                order.reserved_until = None
-
-        db.commit()
-        for txn in txns:
-            sync_ledger_safely(db, txn.order_id)
-        return {
-            "status":  "success",
-            "receipt": receipt,
-            "amount":  sum(t.total_amount for t in txns),
-        }
-
+    # Lock what this callback can change, so two copies of it run one after the other.
+    attempt = None
+    if checkout_id:
+        attempt = (db.query(CheckoutAttempt)
+                   .filter(CheckoutAttempt.checkout_request_id == checkout_id)
+                   .with_for_update().first())
+    if attempt:
+        orders, txns = cks._load(db, attempt)
     else:
-        # Payment failed or cancelled
-        for txn in txns:
-            # A late failure must not undo a confirmed payment
-            if txn.payment_status == PaymentStatus.PAID:
-                continue
-            if result_code in [1037, 1032]:
-                txn.payment_status = PaymentStatus.EXPIRED
+        txns = (db.query(PaymentTransaction)
+                .filter(PaymentTransaction.checkout_request_id == checkout_id)
+                .with_for_update().all()) if checkout_id else []
+        orders = [db.query(Order).filter(Order.id == t.order_id).first() for t in txns]
+        orders = [o for o in orders if o]
+
+    receipt_seen = bool(receipt) and db.query(MpesaCallback.id).filter(
+        MpesaCallback.receipt == receipt).first() is not None
+
+    if attempt:
+        expected = attempt.stk_amount_kes
+        attempt_status = attempt.status
+    elif txns:
+        expected = int(round(sum(t.total_amount for t in txns)))
+        attempt_status = None
+    else:
+        expected = 0
+        attempt_status = "none"
+
+    decision, reason = rules.decide(
+        result_code, receipt, paid_amount, expected, receipt_seen,
+        attempt_status,
+        [_v(t.payment_status) for t in txns],
+        [_v(o.status) for o in orders],
+    )
+
+    if decision == rules.DUPLICATE:
+        return {"status": "duplicate", "receipt": receipt}
+
+    def record(outcome, why=None):
+        paid = rules.parse_amount(paid_amount)
+        db.add(MpesaCallback(
+            checkout_request_id=checkout_id,
+            merchant_request_id=stk.get("MerchantRequestID"),
+            receipt=receipt if result_code == 0 else None,
+            amount_kes=paid, result_code=result_code,
+            result_desc=stk.get("ResultDesc"),
+            phone_masked=_mask_phone(meta.get("PhoneNumber")),
+            outcome=outcome, reason=why,
+            attempt_id=attempt.id if attempt else None,
+        ))
+        db.flush()
+
+    # ── Not safe to apply: keep the evidence, change no order ────
+    if decision == rules.QUARANTINE:
+        try:
+            record("quarantined", reason)
+            if attempt and cs.can_move(attempt.status, cs.RECON):
+                cks.move(attempt, cs.RECON)
+                attempt.failure_reason = reason
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            return {"status": "duplicate", "receipt": receipt}
+        logger.warning("M-Pesa callback quarantined (checkout %s): %s", checkout_id, reason)
+        return {"status": "quarantined", "reason": reason}
+
+    # ── Safaricom says the payment did not happen ────────────────
+    if decision == rules.FAILED_RESULT:
+        record("failed", stk.get("ResultDesc"))
+        if attempt:
+            if attempt.status in cs.OPEN:
+                final = cs.EXPIRED if result_code in (1037, 1032) else cs.FAILED
+                cks.release_attempt(db, attempt, final, stk.get("ResultDesc"))
             else:
-                txn.payment_status = PaymentStatus.FAILED
-        db.commit()
+                db.commit()
+        else:
+            for txn in txns:
+                if _v(txn.payment_status) == "paid":
+                    continue
+                txn.payment_status = (PaymentStatus.EXPIRED if result_code in (1037, 1032)
+                                      else PaymentStatus.FAILED)
+            db.commit()
         return {
             "status":      "failed",
             "result_code": result_code,
-            "message":     stk_callback.get("ResultDesc"),
+            "message":     stk.get("ResultDesc"),
         }
 
-        # Don't release stock yet — buyer has 10 minute window to retry
-        db.commit()
-        return {
-            "status":      "failed",
-            "result_code": result_code,
-            "message":     stk_callback.get("ResultDesc"),
-        }
+    # ── Money matches: confirm every order in the checkout ───────
+    try:
+        record("applied")
+    except IntegrityError:
+        db.rollback()
+        return {"status": "duplicate", "receipt": receipt}
+
+    now = datetime.now(timezone.utc)
+    orders_by_id = {o.id: o for o in orders}
+    for txn in txns:
+        txn.mpesa_receipt_number = receipt
+        txn.payment_status       = PaymentStatus.PAID
+        txn.paid_at              = now
+        order = orders_by_id.get(txn.order_id)
+        if order:
+            if may_queue_payout(txn.supplier_amount, txn.payout_status, order.status):
+                txn.payout_status = PayoutStatus.PENDING
+            if may_confirm_order(order.status):
+                order.status = OrderStatus.CONFIRMED
+            order.reserved_until = None
+    if attempt:
+        if attempt.status == cs.STK_INITIATED:
+            cks.move(attempt, cs.AWAITING_PAYMENT)
+        cks.move(attempt, cs.PAID)
+    db.commit()
+
+    for txn in txns:
+        sync_ledger_safely(db, txn.order_id)
+    return {
+        "status":  "success",
+        "receipt": receipt,
+        "amount":  sum(t.total_amount for t in txns),
+    }
 
 
 def handle_mpesa_b2c_callback(
