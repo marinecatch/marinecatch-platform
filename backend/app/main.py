@@ -49,6 +49,10 @@ async def _expiry_loop():
         try:
             expired, recon = expire_open_attempts(db)
             older = expire_stale_reservations(db)
+            from app.services.payout_recovery import mark_stale_unknown
+            stale = mark_stale_unknown(db)
+            if stale:
+                print(f"payouts: {stale} attempt(s) with no result marked unknown")
             if expired or recon or older:
                 print(f"expiry: {expired} checkout(s), {recon} to reconcile, {older} older reservation(s)")
         except Exception as e:

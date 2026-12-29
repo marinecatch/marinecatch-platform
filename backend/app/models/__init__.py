@@ -54,3 +54,4 @@ from app.models.intelligence.fisheries_observation import FisheriesObservation
 from app.models.catch_image import CatchImage, SpeciesCatalogImage
 from app.models.lot_temperature_reading import LotTemperatureReading
 from app.models.mpesa_callback import MpesaCallback
+from app.models.payout_attempt import PayoutAttempt

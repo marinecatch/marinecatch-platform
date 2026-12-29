@@ -205,6 +205,62 @@ def admin_ledger_check(
             "stock": check_lot_stock(db, repair=repair)}
 
 
+# ── SUPPLIER PAYOUT ATTEMPTS (admin) ─────────────────────────────
+
+@router.get("/admin/payouts")
+def admin_list_payout_attempts(
+    status: str = "unknown,reconciliation_required",
+    order_id: Optional[int] = None,
+    current_user = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Payout attempts, newest first. By default only the ones that need a person."""
+    if current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Only admin can view payout attempts")
+    from app.models.payout_attempt import PayoutAttempt
+    q = db.query(PayoutAttempt)
+    if order_id:
+        q = q.filter(PayoutAttempt.order_id == order_id)
+    else:
+        q = q.filter(PayoutAttempt.status.in_([s.strip() for s in status.split(",") if s.strip()]))
+    rows = q.order_by(PayoutAttempt.id.desc()).limit(200).all()
+    return [{
+        "id": r.id, "reference": r.internal_reference, "order_id": r.order_id,
+        "amount_kes": r.amount_kes, "status": r.status,
+        "conversation_id": r.conversation_id, "receipt": r.provider_receipt,
+        "result_code": r.result_code, "result_desc": r.result_desc,
+        "reason": r.failure_reason, "created_by": r.created_by, "created_at": r.created_at,
+        "resolved_by": r.resolved_by, "resolved_at": r.resolved_at,
+        "resolution_note": r.resolution_note,
+    } for r in rows]
+
+
+class PayoutResolve(BaseModel):
+    outcome: str                       # success | failed
+    note: str
+    receipt: Optional[str] = None      # required when outcome is success
+
+
+@router.post("/admin/payouts/{attempt_id}/resolve")
+def admin_resolve_payout_attempt(
+    attempt_id: int,
+    payload: PayoutResolve,
+    current_user = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Settle a payout whose result was unknown, after checking the M-Pesa statement.
+    outcome=success with the receipt number marks the supplier as paid.
+    outcome=failed confirms nothing was sent and allows a new payout.
+    """
+    if current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Only admin can resolve payout attempts")
+    from app.services import payout_recovery
+    a = payout_recovery.resolve(db, attempt_id, payload.outcome, current_user.name,
+                                payload.note, payload.receipt)
+    return {"success": True, "status": a.status, "reference": a.internal_reference}
+
+
 # ── M-PESA B2C CALLBACKS (no auth — Safaricom calls these) ──────
 
 @router.post("/mpesa/b2c/result")
@@ -234,24 +290,16 @@ async def mpesa_b2c_timeout(
 ):
     """
     Webhook for Safaricom B2C requests that time out before any
-    result is returned. Marks the payout as failed so it can be
-    retried rather than sitting in PROCESSING forever.
+    result is returned. A timeout does not tell us whether the money moved,
+    so the attempt is marked UNKNOWN (never failed) until an admin checks.
     """
     try:
         callback_data = await request.json()
     except Exception:
         return {"ResultCode": 0, "ResultDesc": "Accepted"}
 
-    result = callback_data.get("Result", {})
-    conversation_id = result.get("ConversationID")
-
-    if conversation_id:
-        txn = db.query(PaymentTransaction).filter(
-            PaymentTransaction.payout_reference == conversation_id
-        ).first()
-        if txn and txn.payout_status == PayoutStatus.PROCESSING:
-            txn.payout_status = PayoutStatus.FAILED
-            db.commit()
+    from app.services import payout_recovery
+    payout_recovery.apply_timeout(db, callback_data)
 
     return {"ResultCode": 0, "ResultDesc": "Accepted"}
 
