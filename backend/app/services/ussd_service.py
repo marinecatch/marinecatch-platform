@@ -252,6 +252,7 @@ def handle_log_catch(db: Session, phone: str, parts: list) -> str:
                 f"{species.replace('_', ' ').title()} {weight_kg}kg @ KES {price_kg}/kg\n"
                 f"Site: {landing_site.title()}\n\n"
                 f"We will inspect it. Tutakagua.\n"
+                f"Got a photo? WhatsApp 0707939810.\n"
                 f"Asante!"
             )
 

@@ -15,8 +15,10 @@
 #   POST   /orders/{order_id}/confirm      → admin confirms order
 #   PATCH  /orders/{order_id}/status       → admin updates status
 
+import re
+
 from datetime import datetime, timedelta, timezone
-from fastapi import APIRouter, Depends, Query, HTTPException, Header
+from fastapi import APIRouter, Depends, Query, HTTPException, Header, Request
 from sqlalchemy.orm import Session
 from typing import Optional, List
 from pydantic import BaseModel, Field
@@ -33,6 +35,28 @@ from app.services.order_service import (
     confirm_order,
     update_order_status,
 )
+from app.services.tracking_rate_limit import (
+    _client_ip,
+    is_locked_out,
+    record_attempt,
+)
+
+# Same generic response for "no such order" and "phone doesn't match" —
+# a distinct 404 vs 403 would let a script confirm which order_ids are
+# real without ever knowing the right phone number.
+_TRACKING_MISMATCH = HTTPException(
+    status_code=404,
+    detail="We couldn't find an order matching that order number and phone number. "
+           "Please check both and try again.",
+)
+
+
+def _normalize_phone(raw: str) -> str:
+    """Digits only, last 9 — the subscriber number without a country
+    code or leading 0, which is how both 2547XXXXXXXX and 07XXXXXXXX
+    end up comparable."""
+    digits = re.sub(r"\D", "", raw or "")
+    return digits[-9:] if len(digits) >= 9 else digits
 
 router = APIRouter(prefix="/orders", tags=["Orders"])
 
@@ -42,6 +66,7 @@ router = APIRouter(prefix="/orders", tags=["Orders"])
 @router.get("/track/{order_id}")
 def track_order_public(
     order_id: int,
+    request:  Request,
     phone:    str = Query(..., description="Phone number used for the order"),
     db:       Session = Depends(get_db),
 ):
@@ -49,6 +74,10 @@ def track_order_public(
     Public order tracking — no login required.
     Customer provides order ID + their phone number to verify identity.
     Used by ad-driven customers who haven't registered yet.
+
+    Deliberately gives the same 404 whether the order_id doesn't exist
+    or the phone just doesn't match (see _TRACKING_MISMATCH), and is
+    rate-limited per IP / per (IP, order_id) — see tracking_rate_limit.
     """
     from app.models.order import Order
     from app.models.user import User
@@ -59,16 +88,27 @@ def track_order_public(
     from app.services.order_rules import tracking_payment_status
     from sqlalchemy import func
 
+    ip = _client_ip(request)
+
+    if is_locked_out(db, ip, order_id):
+        raise HTTPException(
+            status_code=429,
+            detail="Too many attempts. Please wait a while before trying again.",
+        )
+
     order = db.query(Order).filter(Order.id == order_id).first()
     if not order:
-        raise HTTPException(status_code=404, detail="Order not found")
+        record_attempt(db, ip, order_id, success=False)
+        raise _TRACKING_MISMATCH
 
     buyer = db.query(User).filter(User.id == order.buyer_id).first()
-    if not buyer or not buyer.phone or phone[-9:] not in buyer.phone:
-        raise HTTPException(
-            status_code=403,
-            detail="Phone number does not match this order. Please check and try again."
-        )
+    given = _normalize_phone(phone)
+    actual = _normalize_phone(buyer.phone) if buyer and buyer.phone else ""
+    if not given or not actual or given != actual:
+        record_attempt(db, ip, order_id, success=False)
+        raise _TRACKING_MISMATCH
+
+    record_attempt(db, ip, order_id, success=True)
 
     # Get transport jobs for this order
     jobs = db.query(TransportJob).filter(
