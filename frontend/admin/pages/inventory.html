@@ -100,6 +100,7 @@
                 <button class="btn btn-outline btn-sm" onclick="loadInventory()">🔄 Refresh</button>
                 <button class="btn btn-primary btn-sm" onclick="openCreateLot()">➕ Create Lot</button>
                 <button class="btn btn-outline btn-sm" onclick="exportBatchCsv()">⬇ Batch Records CSV</button>
+                <button class="btn btn-outline btn-sm" onclick="openClearLots()">🧹 Clear Old / Demo Lots</button>
             </div>
         </div>
 
@@ -336,6 +337,23 @@
         </div>
 
         <!-- LOT MANAGE MODAL -->
+        <div id="clear-lots-modal" style="display:none; position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(0,0,0,0.5); z-index:1000; align-items:center; justify-content:center;">
+            <div style="background:#fff; border-radius:10px; padding:20px; width:min(900px,95vw); max-height:90vh; overflow:auto;">
+                <h3 style="margin-bottom:6px;">Clear old / demo lots</h3>
+                <p style="font-size:13px; color:#718096; margin-bottom:10px;">Deleting removes a lot for good. Lots with orders, payments, reserved or sold stock are never deleted; they are listed below with the reason, and Withdraw is the option for those.</p>
+                <div style="margin-bottom:10px;">
+                    Created more than <input id="clear-days" type="number" min="0" value="14" style="width:70px;"> days ago
+                    <button class="btn btn-outline btn-sm" onclick="loadClearPreview()">Check</button>
+                </div>
+                <div id="clear-body" style="font-size:13px;">Press Check to see which lots can be deleted.</div>
+                <div id="clear-msg" style="font-size:13px; margin-top:8px;"></div>
+                <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:12px;">
+                    <button class="btn btn-outline" onclick="closeClearLots()">Close</button>
+                    <button id="clear-go" class="btn btn-danger" style="display:none;" onclick="submitClearLots()">Delete selected lots</button>
+                </div>
+            </div>
+        </div>
+
         <div id="lot-manage-modal" style="display:none; position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(0,0,0,0.5); z-index:1000; align-items:center; justify-content:center;">
             <div style="background:white; border-radius:8px; padding:24px; width:420px; max-width:90%;">
                 <h3 style="margin-bottom:16px;">Manage Lot</h3>
@@ -844,9 +862,115 @@ function openLotManage(lot) {
     buttons.push(`<button class="btn btn-outline btn-sm" onclick="togglePartialSale()">📉 Report Partial Sale (sold outside platform)</button>`);
     buttons.push(`<button class="btn btn-outline btn-sm" onclick="openPhotoManage(currentManageLot)">📷 Manage Photos</button>`);
     buttons.push(`<button class="btn btn-danger btn-sm" onclick="confirmSpoilage()">⚠️ Report Spoilage</button>`);
+    buttons.push(`<button class="btn btn-danger btn-sm" onclick="confirmDeleteLot()">🗑️ Delete Lot (listed by mistake)</button>`);
 
     document.getElementById('manage-actions').innerHTML = buttons.join('');
     document.getElementById('lot-manage-modal').style.display = 'flex';
+}
+
+function confirmDeleteLot() {
+    if (!currentManageLot) return;
+    if (!confirm('Delete ' + currentManageLot.lot_number + ' permanently? Use this only for a lot listed by mistake or a demo lot. It cannot be undone.')) return;
+    deleteLot();
+}
+
+async function deleteLot() {
+    const errEl = document.getElementById('manage-error');
+    const sucEl = document.getElementById('manage-success');
+    errEl.style.display = 'none';
+    sucEl.style.display = 'none';
+    try {
+        const res = await fetch(`/api/v1/inventory/${currentManageLot.id}`, {
+            method: 'DELETE',
+            headers: {'Content-Type': 'application/json', 'Authorization': `Bearer ${getToken()}`},
+            body: JSON.stringify({ reason: 'deleted from admin inventory page' })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+            sucEl.textContent = '✅ Lot deleted';
+            sucEl.style.display = 'block';
+            loadInventory();
+            setTimeout(closeLotManage, 900);
+        } else {
+            errEl.textContent = data.detail || 'Delete failed';
+            errEl.style.display = 'block';
+        }
+    } catch(e) {
+        errEl.textContent = 'Network error. Please try again.';
+        errEl.style.display = 'block';
+    }
+}
+
+// ── CLEAR OLD / DEMO LOTS ───────────────────────────────────────
+function openClearLots() {
+    document.getElementById('clear-body').textContent = 'Press Check to see which lots can be deleted.';
+    document.getElementById('clear-msg').textContent = '';
+    document.getElementById('clear-go').style.display = 'none';
+    document.getElementById('clear-lots-modal').style.display = 'flex';
+}
+
+function closeClearLots() {
+    document.getElementById('clear-lots-modal').style.display = 'none';
+}
+
+async function loadClearPreview() {
+    const body = document.getElementById('clear-body');
+    const days = parseInt(document.getElementById('clear-days').value, 10);
+    document.getElementById('clear-msg').textContent = '';
+    document.getElementById('clear-go').style.display = 'none';
+    if (isNaN(days) || days < 0) { body.textContent = 'Enter a number of days.'; return; }
+    body.textContent = 'Checking…';
+    try {
+        const res = await fetch(`/api/v1/inventory/admin/clear-preview?older_than_days=${days}`, {
+            headers: { 'Authorization': `Bearer ${getToken()}` }
+        });
+        const d = await res.json();
+        if (!res.ok) { body.textContent = d.detail || 'Could not load the list'; return; }
+        let html = `<p><strong>${d.deletable_count}</strong> can be deleted, <strong>${d.blocked_count}</strong> cannot (checked ${d.checked}).</p>`;
+        if (d.deletable_count) {
+            html += `<label style="display:block; margin:6px 0;"><input type="checkbox" id="clear-all" checked onchange="document.querySelectorAll('.clear-pick').forEach(c => c.checked = this.checked)"> Select all</label>`;
+            html += '<table style="width:100%; border-collapse:collapse;"><tr style="text-align:left; color:#718096;"><th></th><th>Lot</th><th>Species</th><th>Kg</th><th>Status</th><th>Created</th></tr>';
+            d.deletable.forEach(l => {
+                html += `<tr style="border-top:1px solid #e2e8f0;"><td><input type="checkbox" class="clear-pick" value="${l.id}" checked></td>`
+                      + `<td>${brEsc(l.lot_number)}</td><td>${brEsc(l.species)}</td><td>${brEsc(l.available_kg)}</td>`
+                      + `<td>${brEsc((l.lot_status||'').replace('_',' '))}${l.visibility === 'private' ? ' (withdrawn)' : ''}</td><td>${brFmtDate(l.created_at)}</td></tr>`;
+            });
+            html += '</table>';
+            document.getElementById('clear-go').style.display = '';
+        }
+        if (d.blocked_count) {
+            html += '<p style="margin-top:12px;"><strong>Kept (cannot be deleted):</strong></p><table style="width:100%; border-collapse:collapse;">';
+            d.blocked.forEach(l => {
+                html += `<tr style="border-top:1px solid #e2e8f0;"><td>${brEsc(l.lot_number)}</td><td>${brEsc(l.species)}</td><td style="color:#9c4221;">${l.reasons.map(brEsc).join('; ')}</td></tr>`;
+            });
+            html += '</table>';
+        }
+        body.innerHTML = html;
+    } catch (e) {
+        body.textContent = 'Network error. Please try again.';
+    }
+}
+
+async function submitClearLots() {
+    const ids = Array.from(document.querySelectorAll('.clear-pick:checked')).map(c => parseInt(c.value, 10));
+    const msg = document.getElementById('clear-msg');
+    if (!ids.length) { msg.textContent = 'Select at least one lot.'; return; }
+    if (!confirm('Permanently delete ' + ids.length + ' lot(s)? This cannot be undone.')) return;
+    msg.textContent = 'Deleting…';
+    try {
+        const res = await fetch('/api/v1/inventory/admin/clear', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json', 'Authorization': `Bearer ${getToken()}`},
+            body: JSON.stringify({ lot_ids: ids, confirm: true, reason: 'clear old/demo lots' })
+        });
+        const d = await res.json();
+        if (!res.ok) { msg.textContent = d.detail || 'Delete failed'; return; }
+        msg.textContent = `Deleted ${d.deleted_count}. Refused ${d.refused_count}.`;
+        loadInventory();
+        loadClearPreview();
+    } catch (e) {
+        msg.textContent = 'Network error. Please try again.';
+    }
 }
 
 // ── BATCH RECORD (traceability + stock health) ──────────────────

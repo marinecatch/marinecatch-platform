@@ -1346,6 +1346,7 @@ function openLotManage(lot) {
     }
     buttons.push(`<button class="btn btn-outline btn-sm" onclick="togglePartialSale()">📉 Report Partial Sale (sold outside platform)</button>`);
     buttons.push(`<button class="btn btn-danger btn-sm" onclick="confirmSpoilage()">⚠️ Report Spoilage</button>`);
+    buttons.push(`<button class="btn btn-danger btn-sm" onclick="confirmDeleteLot()">🗑️ Delete Lot (listed by mistake)</button>`);
 
     document.getElementById('manage-actions').innerHTML = buttons.join('');
     document.getElementById('lot-manage-modal').style.display = 'flex';
@@ -1405,6 +1406,39 @@ async function doLotAction(action, extra = {}) {
             setTimeout(closeLotManage, 900);
         } else {
             errEl.textContent = data.detail || 'Action failed';
+            errEl.style.display = 'block';
+        }
+    } catch(e) {
+        errEl.textContent = 'Network error. Please try again.';
+        errEl.style.display = 'block';
+    }
+}
+
+function confirmDeleteLot() {
+    if (!currentManageLot) return;
+    if (!confirm('Delete ' + currentManageLot.lot_number + ' permanently? Use this only if you listed it by mistake. It cannot be undone. A lot that already has orders cannot be deleted; withdraw it instead.')) return;
+    deleteLot();
+}
+
+async function deleteLot() {
+    const errEl = document.getElementById('manage-error');
+    const sucEl = document.getElementById('manage-success');
+    errEl.style.display = 'none';
+    sucEl.style.display = 'none';
+    try {
+        const res = await fetch(`${API}/api/v1/inventory/${currentManageLot.id}`, {
+            method: 'DELETE',
+            headers: {'Content-Type': 'application/json', 'Authorization': `Bearer ${token}`},
+            body: JSON.stringify({ reason: 'deleted by fisher' })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+            sucEl.textContent = '✅ Lot deleted';
+            sucEl.style.display = 'block';
+            loadMyLots();
+            setTimeout(closeLotManage, 900);
+        } else {
+            errEl.textContent = data.detail || 'Delete failed';
             errEl.style.display = 'block';
         }
     } catch(e) {

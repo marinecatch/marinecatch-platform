@@ -461,6 +461,142 @@ def lot_action(
         response["price_warning"] = price_check["price_warning"]
     return response
 
+# ── DELETE a lot (mistaken or demo listing) ───────────────────────
+# Withdraw only hides a lot; the record stays in stock value. Delete removes
+# it, and is refused when any order, payment or other business record
+# depends on it (app/services/lot_deletion.py has the rules).
+
+class LotDeleteRequest(BaseModel):
+    reason: Optional[str] = None
+
+
+def _is_admin(user) -> bool:
+    return str(getattr(user, "role", "")).lower() in ["admin", "userrole.admin"]
+
+
+def _delete_error(reasons):
+    return HTTPException(
+        status_code=409,
+        detail="This lot cannot be deleted: " + "; ".join(reasons)
+               + ". Use Withdraw instead.")
+
+
+@router.delete("/{lot_id}")
+def delete_lot_route(
+    lot_id: int,
+    payload: Optional[LotDeleteRequest] = None,
+    current_user = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    from app.services import lot_deletion
+    lot = get_lot_by_id(db, lot_id)
+    if not lot:
+        raise HTTPException(status_code=404, detail="Lot not found")
+
+    admin = _is_admin(current_user)
+    if not (admin or lot.source_user_id == current_user.id):
+        raise HTTPException(status_code=403, detail="You can only delete your own lots")
+    owned = getattr(lot.ownership_type, "value", lot.ownership_type) == "marinecatch_owned"
+    if owned and not admin:
+        raise HTTPException(
+            status_code=403,
+            detail="Lots bought by MarineCatch can only be deleted by an admin")
+
+    try:
+        snap = lot_deletion.delete_lot(
+            db, lot_id, current_user.id, payload.reason if payload else None)
+    except lot_deletion.LotDeleteBlocked as e:
+        raise _delete_error(e.reasons)
+    if snap is None:
+        raise HTTPException(status_code=404, detail="Lot not found")
+    return {"success": True, "deleted": snap["lot_number"]}
+
+
+@router.get("/admin/clear-preview")
+def clear_preview(
+    older_than_days: int = Query(14, ge=0, le=3650),
+    limit: int = Query(300, ge=1, le=500),
+    current_user = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Admin. Read-only: lists lots created more than `older_than_days` ago and
+    says for each whether it can be deleted, or why not. Nothing is changed.
+    """
+    from datetime import timedelta
+    from app.services import lot_deletion
+    if not _is_admin(current_user):
+        raise HTTPException(status_code=403, detail="Admin only")
+    cutoff = datetime.now(timezone.utc) - timedelta(days=older_than_days)
+    lots = (db.query(InventoryLot)
+            .filter(InventoryLot.created_at < cutoff)
+            .order_by(InventoryLot.id).limit(limit).all())
+    deletable, blocked = [], []
+    for lot in lots:
+        plan = lot_deletion.plan_for(db, lot)
+        row = {
+            "id": lot.id, "lot_number": lot.lot_number, "species": lot.species,
+            "weight_kg": lot.weight_kg, "available_kg": lot.available_kg,
+            "lot_status": str(getattr(lot.lot_status, "value", lot.lot_status)),
+            "visibility": lot.visibility,
+            "created_at": lot.created_at,
+        }
+        if plan.allowed:
+            deletable.append(row)
+        else:
+            blocked.append({**row, "reasons": plan.blockers})
+    return {
+        "older_than_days": older_than_days,
+        "checked": len(lots),
+        "deletable_count": len(deletable),
+        "blocked_count": len(blocked),
+        "deletable": deletable,
+        "blocked": blocked,
+    }
+
+
+class LotClearRequest(BaseModel):
+    lot_ids: list[int]
+    confirm: bool = False
+    reason: Optional[str] = None
+
+
+@router.post("/admin/clear")
+def clear_lots(
+    payload: LotClearRequest,
+    current_user = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Admin. Deletes exactly the lots listed, each in its own transaction, and
+    reports what was deleted and what was refused. Needs confirm=true.
+    """
+    from app.services import lot_deletion
+    if not _is_admin(current_user):
+        raise HTTPException(status_code=403, detail="Admin only")
+    if not payload.confirm:
+        raise HTTPException(status_code=400, detail="Send confirm=true to delete")
+    ids = list(dict.fromkeys(payload.lot_ids))
+    if not ids:
+        raise HTTPException(status_code=400, detail="lot_ids is empty")
+    if len(ids) > 300:
+        raise HTTPException(status_code=400, detail="At most 300 lots per request")
+
+    deleted, refused = [], []
+    for lot_id in ids:
+        try:
+            snap = lot_deletion.delete_lot(
+                db, lot_id, current_user.id, payload.reason or "bulk clear")
+            if snap is None:
+                refused.append({"id": lot_id, "reasons": ["not found"]})
+            else:
+                deleted.append(snap["lot_number"])
+        except lot_deletion.LotDeleteBlocked as e:
+            refused.append({"id": lot_id, "reasons": e.reasons})
+    return {"deleted_count": len(deleted), "deleted": deleted,
+            "refused_count": len(refused), "refused": refused}
+
+
 # ── PUBLIC — single lot detail ────────────────────────────────────
 @router.get("/{lot_id}")
 def get_lot(lot_id: int, db: Session = Depends(get_db)):
