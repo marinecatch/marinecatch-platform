@@ -60,6 +60,24 @@ async def _expiry_loop():
         finally:
             db.close()
 
+        # Morning digest of requests that came in while instant alerts were off
+        try:
+            from datetime import datetime, timezone
+            from app.config import settings
+            from app.services import staff_digest
+            if settings.STAFF_ALERT_PHONES and staff_digest.is_due(datetime.now(timezone.utc)):
+                from app.services.whatsapp_service import send_template
+                ddb = SessionLocal()
+                try:
+                    await staff_digest.run_if_due(
+                        staff_digest.DbRepo(ddb), datetime.now(timezone.utc), send_template,
+                        settings.STAFF_ALERT_PHONES, settings.WHATSAPP_DIGEST_TEMPLATE,
+                        settings.WHATSAPP_ALERT_TEMPLATE_LANG)
+                finally:
+                    ddb.close()
+        except Exception as e:
+            print(f"digest loop error: {e}")
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):

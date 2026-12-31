@@ -36,6 +36,28 @@ def _row(r: SourcingRequest) -> dict:
     }
 
 
+@router.post("/digest/send")
+async def send_digest_now(
+    current_user = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Send the overnight digest right now, for testing the WhatsApp template.
+    Lists requests from yesterday 8pm to today 6am (Nairobi time), does not
+    mark the day as sent, and returns how many staff messages went out.
+    """
+    _admin(current_user)
+    from datetime import datetime, timezone
+    from app.config import settings
+    from app.services import staff_digest
+    from app.services.whatsapp_service import send_template
+    sent = await staff_digest.run_if_due(
+        staff_digest.DbRepo(db), datetime.now(timezone.utc), send_template,
+        settings.STAFF_ALERT_PHONES, settings.WHATSAPP_DIGEST_TEMPLATE,
+        settings.WHATSAPP_ALERT_TEMPLATE_LANG, force=True)
+    return {"staff_messages_sent": sent}
+
+
 @router.get("")
 def list_requests(
     status: Optional[str] = Query(None),
