@@ -11,6 +11,7 @@ The collaborators (send, get_lots, price_line, the sourcing service) are
 passed in so this can be tested without WhatsApp or a database.
 """
 from app.services import buyer_faq as faq
+from app.services import buyer_faq_sw as sw
 from app.services import product_catalog as catalog
 from app.services import product_forms as pf
 
@@ -21,9 +22,11 @@ ORDERABLE = {"tuna", "octopus", "prawns", "lobster", "snapper", "kingfish",
 QUOTED_TOWNS = {t for t, _ in faq.DELIVERY_BY_TOWN}
 
 
-def _ask_for(missing):
+def _ask_for(missing, lang="en"):
     if not missing:
         return ""
+    if lang == "sw":
+        return sw.ask_for(missing)
     return "\n\nTo help us, please reply with: " + ", ".join(missing) + "."
 
 
@@ -39,8 +42,8 @@ async def _alert(notify, req, created, kind, ss):
 
 
 async def handle_free_text(db, phone, text, user, send, get_lots, price_line, ss,
-                           notify=None):
-    """Returns True when the message was handled here."""
+                           notify=None, lang="en"):
+    """Returns True when the message was handled here. lang is 'en' or 'sw'."""
     a = faq.analyze(text)
     intent = faq.faq_intent(text)
 
@@ -48,13 +51,13 @@ async def handle_free_text(db, phone, text, user, send, get_lots, price_line, ss
     if intent == "human":
         req, created = ss.record_request(db, phone, "human_request", a, text, user)
         await _alert(notify, req, created, "human_request", ss)
-        await send(phone, faq.FAQ_TEXT["human"])
+        await send(phone, faq.faq_answer("human", "", lang))
         return True
 
     # A fish named in a request or question
     if a.species_key and a.looks_like_request:
         await _species_request(db, phone, text, user, a, send, get_lots,
-                               price_line, ss, notify)
+                               price_line, ss, notify, lang)
         return True
 
     # Approved answers
@@ -64,7 +67,7 @@ async def handle_free_text(db, phone, text, user, send, get_lots, price_line, ss
             # A town or area we cannot quote from the list: the team confirms
             req, created = ss.record_request(db, phone, "delivery_query", a, text, user)
             await _alert(notify, req, created, "delivery_query", ss)
-        await send(phone, faq.faq_answer(intent, text))
+        await send(phone, faq.faq_answer(intent, text, lang))
         return True
 
     # Details sent after a request ("15 kg, Thika, next week")
@@ -72,27 +75,31 @@ async def handle_free_text(db, phone, text, user, send, get_lots, price_line, ss
         req = ss.open_recent_sourcing(db, phone)
         if req is not None:
             req = ss.add_followup(db, req, a, text)
-            await send(phone,
-                       f"Thanks, I've added that to your request "
-                       f"({faq.summary(ss.analysis_from(req))}). Our team "
-                       f"will reply here {faq.REPLY_HOURS}."
-                       + _ask_for(ss.missing_for(req)))
+            summary = faq.summary(ss.analysis_from(req))
+            if lang == "sw":
+                msg = sw.CHAT_SW["added_followup"].format(
+                    summary=summary, hours=sw.REPLY_HOURS_SW)
+            else:
+                msg = (f"Thanks, I've added that to your request ({summary}). "
+                       f"Our team will reply here {faq.REPLY_HOURS}.")
+            await send(phone, msg + _ask_for(ss.missing_for(req), lang))
             return True
 
     return False
 
 
 async def _species_request(db, phone, text, user, a, send, get_lots, price_line, ss,
-                           notify=None):
+                           notify=None, lang="en"):
     key = a.species_key
     name = (a.species_text or key).title()
 
     if key == "kamba":
         req, created = ss.record_request(db, phone, "sourcing", a, text, user)
         await _alert(notify, req, created, "sourcing", ss)
-        await send(phone, "Kamba can mean prawns or lobster. Which one do you "
-                          "want? Reply PRAWNS or LOBSTER, with how many kg and "
-                          "your town.")
+        await send(phone, sw.CHAT_SW["kamba"] if lang == "sw" else
+                   "Kamba can mean prawns or lobster. Which one do you "
+                   "want? Reply PRAWNS or LOBSTER, with how many kg and "
+                   "your town.")
         return
 
     all_lots = get_lots(db, species=key, limit=50)
@@ -100,29 +107,46 @@ async def _species_request(db, phone, text, user, a, send, get_lots, price_line,
     lots = catalog.lots_in_forms(all_lots, forms)
     if lots:
         total = sum(float(l.available_kg) for l in lots)
-        lines = [f"*{name} available now* 🐟\n"]
+        T = sw.CHAT_SW
+        hours = sw.REPLY_HOURS_SW if lang == "sw" else faq.REPLY_HOURS
+        lines = [T["available_head"].format(name=name) if lang == "sw"
+                 else f"*{name} available now* 🐟\n"]
         for lot in lots[:3]:
             form = catalog.lot_form_label(lot)
-            lines.append(
-                f"• {form + ': ' if form else ''}{lot.available_kg}kg @ {price_line(db, user, lot)}\n"
-                f"  Grade: {lot.grade} | {lot.condition.title()}\n"
-                f"  Location: {lot.landing_site.title()}\n"
-                f"  Lot: {lot.lot_number}")
+            if lang == "sw":
+                lines.append(
+                    f"• {form + ': ' if form else ''}{lot.available_kg}kg @ {price_line(db, user, lot)}\n"
+                    + T["grade"].format(grade=lot.grade, condition=lot.condition.title()) + "\n"
+                    + T["location"].format(site=lot.landing_site.title()) + "\n"
+                    + T["lot"].format(lot=lot.lot_number))
+            else:
+                lines.append(
+                    f"• {form + ': ' if form else ''}{lot.available_kg}kg @ {price_line(db, user, lot)}\n"
+                    f"  Grade: {lot.grade} | {lot.condition.title()}\n"
+                    f"  Location: {lot.landing_site.title()}\n"
+                    f"  Lot: {lot.lot_number}")
         short = a.quantity_kg and a.quantity_kg > total
         if not short:
             f0 = catalog.effective_form(lots[0])
             word = "" if f0 in ("", "whole_ungutted") else pf.order_word(f0) + " "
-            lines.append(f"\nTo order: type *ORDER {key} {word}"
-                         f"{int(a.quantity_kg) if a.quantity_kg else 20}*")
+            qty = int(a.quantity_kg) if a.quantity_kg else 20
+            if lang == "sw":
+                lines.append(T["to_order"].format(key=key, word=word, qty=qty))
+            else:
+                lines.append(f"\nTo order: type *ORDER {key} {word}{qty}*")
         else:
             req, created = ss.record_request(db, phone, "sourcing", a, text, user)
             await _alert(notify, req, created, "sourcing", ss)
             if short:
-                lines.append(f"\nWe have {total:g}kg listed. For the rest, our "
-                             "team will check sourcing and reply here "
-                             f"{faq.REPLY_HOURS}. We cannot confirm it yet.")
+                if lang == "sw":
+                    lines.append(T["short"].format(total=total, hours=hours))
+                else:
+                    lines.append(f"\nWe have {total:g}kg listed. For the rest, our "
+                                 "team will check sourcing and reply here "
+                                 f"{faq.REPLY_HOURS}. We cannot confirm it yet.")
             else:
-                lines.append("\nOur team will confirm your order and reply "
+                lines.append(T["confirm"].format(hours=hours) if lang == "sw" else
+                             "\nOur team will confirm your order and reply "
                              f"here {faq.REPLY_HOURS}.")
         await send(phone, "\n".join(lines))
         return
@@ -133,12 +157,21 @@ async def _species_request(db, phone, text, user, a, send, get_lots, price_line,
     have = ""
     if forms and all_lots:
         what = f"{name} ({', '.join(pf.label(f) for f in forms)})"
-        have = f" We currently list {name} as: {catalog.forms_text(all_lots)}."
-    head = (f"Thanks. {what} is not listed right now, so I've recorded your "
-            "request for our team." + have + "\n\n"
-            "I can't confirm availability, price or delivery time yet. Our "
-            f"team will check sourcing and reply here {faq.REPLY_HOURS}."
-            if created else
-            f"Thanks, I've added that to your {name} request. Our team will "
-            f"reply here {faq.REPLY_HOURS}.")
-    await send(phone, head + _ask_for(ss.missing_for(req)))
+        if lang == "sw":
+            have = sw.CHAT_SW["have"].format(name=name, forms=catalog.forms_text(all_lots))
+        else:
+            have = f" We currently list {name} as: {catalog.forms_text(all_lots)}."
+    if lang == "sw":
+        hours = sw.REPLY_HOURS_SW
+        head = (sw.CHAT_SW["not_listed"].format(what=what, have=have, hours=hours)
+                if created else
+                sw.CHAT_SW["not_listed_again"].format(name=name, hours=hours))
+    else:
+        head = (f"Thanks. {what} is not listed right now, so I've recorded your "
+                "request for our team." + have + "\n\n"
+                "I can't confirm availability, price or delivery time yet. Our "
+                f"team will check sourcing and reply here {faq.REPLY_HOURS}."
+                if created else
+                f"Thanks, I've added that to your {name} request. Our team will "
+                f"reply here {faq.REPLY_HOURS}.")
+    await send(phone, head + _ask_for(ss.missing_for(req), lang))

@@ -170,7 +170,15 @@ def faq_intent(text: str) -> Optional[str]:
     return None
 
 
-def faq_answer(intent: str, text: str = "") -> Optional[str]:
+def faq_answer(intent: str, text: str = "", lang: str = "en") -> Optional[str]:
+    if lang == "sw":
+        from app.services import buyer_faq_sw as sw
+        if intent == "delivery":
+            return sw.delivery_answer(find_town(text), NAIROBI_AREAS, DELIVERY_BY_TOWN)
+        if intent == "payment":
+            return sw.payment_text()
+        if intent in sw.FAQ_TEXT_SW:
+            return sw.FAQ_TEXT_SW[intent]
     if intent == "delivery":
         return delivery_answer(find_town(text))
     return FAQ_TEXT.get(intent)

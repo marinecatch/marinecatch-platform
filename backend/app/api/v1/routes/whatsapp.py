@@ -929,11 +929,18 @@ async def route_buyer_message(
     # request for the team when we do not hold it. Anything else goes on to
     # the AI fallback below.
     try:
-        from app.services import buyer_chat, sourcing_service, staff_alert
+        from app.services import buyer_chat, sourcing_service, staff_alert, buyer_lang
+        from app.models.whatsapp_message import WhatsAppMessage
+        recent = [m.message_text for m in db.query(WhatsAppMessage)
+                  .filter(WhatsAppMessage.phone_number == from_phone,
+                          WhatsAppMessage.direction == "inbound")
+                  .order_by(WhatsAppMessage.id.desc()).limit(6).all()
+                  if m.message_text]
+        lang = buyer_lang.resolve(text, recent[1:] if recent and recent[0] == text else recent)
         if await buyer_chat.handle_free_text(
                 db, from_phone, text, user, send_text, get_available_lots,
                 whatsapp_pricing.price_line, sourcing_service,
-                notify=staff_alert.notify_new_request):
+                notify=staff_alert.notify_new_request, lang=lang):
             return
     except Exception as e:
         db.rollback()
