@@ -16,6 +16,7 @@ Nothing here states a price, a stock level, a payment status or a delivery
 time. Those come only from the backend.
 """
 from app.services import product_forms as pf
+from app.services import payment_terms
 import re
 from dataclasses import dataclass, field
 from typing import List, Optional
@@ -49,14 +50,7 @@ FAQ_TEXT = {
         "Other towns: tell us where and our team will confirm the charge.\n"
         "Delivery timing is confirmed by our team when you order."
     ),
-    "payment": (
-        "💳 *Payment*\n\n"
-        "We take payment by M-Pesa. For larger or specially sourced orders "
-        "we ask for a deposit before we buy or dispatch. Our team will tell "
-        "you the exact terms before you pay.\n\n"
-        "We only confirm an order as paid once the payment has actually "
-        "reached us."
-    ),
+    "payment": payment_terms.faq_payment_text(),
     "trust": (
         "✅ *How we work*\n\n"
         "Our seafood comes from small-scale fishers at coastal landing "

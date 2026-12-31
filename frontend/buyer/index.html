@@ -625,6 +625,27 @@ async function refreshCartQuote() {
         cartQuote = null;
     }
     renderCart(true);
+    applyPaymentOptions();
+}
+
+// Pay on delivery is only offered for small orders (or approved credit buyers).
+function applyPaymentOptions() {
+    const laterBtn = document.getElementById('pay-later-btn');
+    if (!laterBtn) return;
+    const opts = cartQuote && cartQuote.payment_options;
+    const allowed = !opts || opts.pay_on_delivery;
+    laterBtn.disabled = !allowed;
+    laterBtn.style.opacity = allowed ? '1' : '0.45';
+    laterBtn.style.cursor = allowed ? 'pointer' : 'not-allowed';
+    let note = document.getElementById('pay-terms-note');
+    if (!note) {
+        note = document.createElement('div');
+        note.id = 'pay-terms-note';
+        note.style.cssText = 'font-size:12px; color:#975a16; margin-top:6px;';
+        laterBtn.parentNode.parentNode.appendChild(note);
+    }
+    note.textContent = allowed ? '' : opts.reason;
+    if (!allowed && currentPaymentTiming === 'pay_on_delivery') setPaymentTiming('pay_now');
 }
 
 function renderCart(fromQuote) {
@@ -712,6 +733,8 @@ function setPaymentTiming(timing) {
 
 async function checkoutCart() {
     if (!token) { alert('Please log in first'); return; }
+    if (currentPaymentTiming === 'pay_on_delivery' && cartQuote && cartQuote.payment_options
+        && !cartQuote.payment_options.pay_on_delivery) { setPaymentTiming('pay_now'); }
     if (!cart.length) { alert('Cart is empty'); return; }
 
     const errEl = document.getElementById('cart-error');

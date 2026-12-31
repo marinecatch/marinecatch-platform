@@ -84,6 +84,12 @@ class Settings(BaseSettings):
     #   "enforce" = block it, unless an admin gives an override_reason
     PRICING_ENFORCEMENT:  str = "warn"
 
+    # Payment terms: orders up to POD_MAX_KES may be paid on delivery; larger
+    # orders are paid up front. DEPOSIT_PERCENT is the share the team asks up
+    # front on specially sourced or very large orders (shown in buyer chat).
+    POD_MAX_KES:          int = 10000
+    DEPOSIT_PERCENT:      int = 50
+
     class Config:
         env_file = str(ENV_FILE)
         env_file_encoding = "utf-8"

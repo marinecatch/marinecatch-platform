@@ -262,9 +262,13 @@ def cart_quote(
     from app.services import pricing_service
     cart_lines = pricing_service.load_cart_lots(db, payload.items)
     priced = pricing_service.price_cart(db, current_user.id, cart_lines)
+    from app.services.payment_terms import payment_options
     return {
         "basket": priced["basket"],
         "combined_total_kes": priced["combined_total_kes"],
+        "payment_options": payment_options(
+            priced["combined_total_kes"],
+            current_user.requires_prepayment, current_user.payment_terms_days),
         "lines": [
             {
                 "lot_id": ln["lot"].id,
@@ -330,6 +334,13 @@ async def checkout_cart(
     cart_lines = pricing_service.load_cart_lots(db, payload.items)
     priced = pricing_service.price_cart(db, current_user.id, cart_lines)
     tiers = [ln["tier"] for ln in priced["lines"]]
+
+    from app.services.payment_terms import payment_options
+    options = payment_options(
+        priced["combined_total_kes"],
+        current_user.requires_prepayment, current_user.payment_terms_days)
+    if payload.payment_timing == "pay_on_delivery" and not options["pay_on_delivery"]:
+        raise HTTPException(status_code=400, detail=options["reason"])
 
     # ── 2. Same checkout sent twice? ──────────────────────────────
     fp = cs.fingerprint(payload.items, payload.payment_timing, current_user.id)
