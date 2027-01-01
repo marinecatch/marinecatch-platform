@@ -443,14 +443,31 @@ async function loadPendingInspections() {
     const data = await apiGet('/api/v1/compliance/inspections/pending');
     if (!data) return;
     const lots = data.pending || [];
+    const live = data.live_without_inspection || [];
+
+    const liveHtml = live.length ? `
+        <div style="margin:16px 0;padding:12px;border:1px solid #f6ad55;background:#fffaf0;border-radius:8px;">
+            <strong>⚠️ ${live.length} lot(s) are on sale but were never inspected</strong>
+            <div class="table-wrap"><table>
+                <thead><tr><th>Lot Number</th><th>Species</th><th>Weight</th><th>Listed by</th><th>Type</th><th>Action</th></tr></thead>
+                <tbody>${live.map(l => `
+                    <tr>
+                        <td><strong>${l.lot_number}</strong></td><td>${l.species}</td>
+                        <td>${l.weight_kg}kg</td><td>${l.source_name || '—'}</td>
+                        <td>${l.ownership_type}</td>
+                        <td><button class="btn btn-primary btn-sm" onclick="prefillInspection(${l.lot_id})">Inspect</button></td>
+                    </tr>`).join('')}
+                </tbody>
+            </table></div>
+        </div>` : '';
 
     if (!lots.length) {
         document.getElementById('pending-insp-table').innerHTML =
-            '<p style="color:var(--success);padding:20px">✅ All lots have been inspected.</p>';
+            '<p style="color:var(--success);padding:20px">✅ No lots are waiting for inspection.</p>' + liveHtml;
         return;
     }
 
-    document.getElementById('pending-insp-table').innerHTML = `
+    document.getElementById('pending-insp-table').innerHTML = liveHtml + `
         <div class="table-wrap"><table>
             <thead><tr>
                 <th>Lot ID</th><th>Lot Number</th><th>Species</th>

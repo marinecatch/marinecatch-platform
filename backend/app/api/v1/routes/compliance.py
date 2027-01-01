@@ -406,33 +406,52 @@ def pending_inspections(
     if current_user.role != "admin":
         raise HTTPException(status_code=403, detail="Admin only")
 
-    # Lots with no inspection record
-    inspected_lot_ids = db.query(QualityInspection.lot_id).all()
-    inspected_ids     = [i[0] for i in inspected_lot_ids]
+    # Lots with no inspection record. NOT EXISTS, not NOT IN: draft inspections
+    # have lot_id NULL, and "id NOT IN (..., NULL)" matches nothing, which
+    # emptied this whole queue as soon as one draft had been inspected.
+    from app.models.inventory_lot import OwnershipType
+    has_inspection = db.query(QualityInspection.id).filter(
+        QualityInspection.lot_id == InventoryLot.id).exists()
+
+    def _row(lot):
+        source = db.query(User).filter(
+            User.id == lot.source_user_id
+        ).first() if lot.source_user_id else None
+        return {
+            "lot_id":         lot.id,
+            "lot_number":     lot.lot_number,
+            "species":        lot.species,
+            "weight_kg":      lot.weight_kg,
+            "landing_site":   lot.landing_site,
+            "source_name":    source.name if source else lot.source_name,
+            "catch_date":     lot.catch_date,
+            "created_at":     lot.created_at,
+            "ownership_type": str(getattr(lot.ownership_type, "value", lot.ownership_type)),
+            "visibility":     lot.visibility,
+        }
 
     pending_lots = db.query(InventoryLot).filter(
-        ~InventoryLot.id.in_(inspected_ids) if inspected_ids else True,
+        ~has_inspection,
         InventoryLot.available_kg > 0,
         InventoryLot.visibility == "private",
     ).order_by(InventoryLot.created_at.desc()).all()
 
-    result = []
-    for lot in pending_lots:
-        source = db.query(User).filter(
-            User.id == lot.source_user_id
-        ).first() if lot.source_user_id else None
-        result.append({
-            "lot_id":      lot.id,
-            "lot_number":  lot.lot_number,
-            "species":     lot.species,
-            "weight_kg":   lot.weight_kg,
-            "landing_site": lot.landing_site,
-            "source_name": source.name if source else lot.source_name,
-            "catch_date":  lot.catch_date,
-            "created_at":  lot.created_at,
-        })
+    # Fisher and supplier stock that is already on sale but was never inspected.
+    # It should not exist; this makes it visible so it can be inspected.
+    live_lots = db.query(InventoryLot).filter(
+        ~has_inspection,
+        InventoryLot.available_kg > 0,
+        InventoryLot.visibility != "private",
+        InventoryLot.ownership_type.in_(
+            [OwnershipType.MARKETPLACE, OwnershipType.CONSIGNMENT]),
+    ).order_by(InventoryLot.created_at.desc()).all()
 
-    return {"total": len(result), "pending": result}
+    return {
+        "total": len(pending_lots),
+        "pending": [_row(l) for l in pending_lots],
+        "live_without_inspection_total": len(live_lots),
+        "live_without_inspection": [_row(l) for l in live_lots],
+    }
 
 @router.get("/inspections/mine")
 def my_inspections(

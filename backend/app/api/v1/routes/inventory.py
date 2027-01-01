@@ -696,6 +696,12 @@ def create_lot(
     VALID_OWNERSHIP = ["marketplace", "marinecatch_owned", "consignment", "contract_reserved"]
     if ownership_type not in VALID_OWNERSHIP:
         raise HTTPException(status_code=400, detail=f"Invalid ownership_type. Use one of: {', '.join(VALID_OWNERSHIP)}")
+    # Fishers and suppliers list stock that must pass inspection first. The
+    # other ownership types go on sale at once, so they are for admin only.
+    if current_user.role != "admin" and ownership_type not in ("marketplace", "consignment"):
+        raise HTTPException(
+            status_code=403,
+            detail="Only an admin can create this type of listing")
 
     # Owned stock bought on credit: the unpaid purchase is a debt to the
     # supplier. Checked first so a bad request never leaves a half-made lot.
