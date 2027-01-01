@@ -40,5 +40,43 @@ class Wording(unittest.TestCase):
         self.assertIn("M-Pesa", text)
 
 
+class OtherRoutesRules(unittest.TestCase):
+    def test_terms_text_small_order(self):
+        self.assertIn("pay on delivery", pt.order_terms_text(8000, True, 0).lower())
+
+    def test_terms_text_large_order_says_up_front(self):
+        t = pt.order_terms_text(25000, True, 0)
+        self.assertIn("up front", t)
+        self.assertIn("10,000", t)
+
+    def test_terms_text_credit_buyer(self):
+        self.assertIn("agreed payment terms", pt.order_terms_text(250000, True, 14))
+
+    def test_gate_blocks_large_unpaid_order(self):
+        msg = pt.confirm_gate("pending_payment", 25000, True, 0)
+        self.assertTrue(msg.startswith("PREPAYMENT_REQUIRED"))
+
+    def test_gate_lets_small_order_through(self):
+        self.assertIsNone(pt.confirm_gate("pending_payment", 9000, True, 0))
+
+    def test_gate_exempts_credit_buyer(self):
+        self.assertIsNone(pt.confirm_gate("pending_payment", 90000, True, 7))
+        self.assertIsNone(pt.confirm_gate("pending_payment", 90000, False, 0))
+
+    def test_gate_accepts_written_reason_only(self):
+        self.assertIsNone(pt.confirm_gate(
+            "pending_payment", 25000, True, 0, "50% deposit received, ref ABC"))
+        self.assertTrue(pt.confirm_gate("pending_payment", 25000, True, 0, "   "))
+
+    def test_gate_only_applies_to_unpaid_orders(self):
+        self.assertIsNone(pt.confirm_gate("paid", 25000, True, 0))
+        self.assertIsNone(pt.confirm_gate("preparing", 25000, True, 0))
+
+    def test_gate_accepts_enum_like_status(self):
+        class S:
+            value = "pending_payment"
+        self.assertTrue(pt.confirm_gate(S(), 25000, True, 0))
+
+
 if __name__ == "__main__":
     unittest.main()

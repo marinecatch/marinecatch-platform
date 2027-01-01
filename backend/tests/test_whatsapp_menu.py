@@ -37,7 +37,8 @@ class Menu(unittest.TestCase):
         self.assertIn("Calls only: 0181238400", t)
 
     def test_fisher_texts(self):
-        self.assertIn("andika", m.fisher_menu_body())
+        self.assertIn("andika", m.fisher_menu_body("sw"))
+        self.assertIn("Choose an option", m.fisher_menu_body())
         self.assertIn("0707939810", m.fisher_support_text())
         self.assertIn("0181238400", m.fisher_support_text())
 

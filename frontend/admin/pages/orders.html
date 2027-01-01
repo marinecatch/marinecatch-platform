@@ -289,7 +289,14 @@ function closeModal() {
 async function submitStatusUpdate() {
     if (!selectedOrderId) return;
     const status = document.getElementById('modal-status').value;
-    const result = await apiPatch(`/api/v1/orders/${selectedOrderId}/status`, { status });
+    let result = await apiPatch(`/api/v1/orders/${selectedOrderId}/status`, { status });
+    if (result && typeof result.detail === 'string' && result.detail.startsWith('PREPAYMENT_REQUIRED')) {
+        const reason = prompt(result.detail.replace('PREPAYMENT_REQUIRED: ', '') +
+            '\n\nEnter the reason (for example: 50% deposit received, M-Pesa ref ABC123), or Cancel to stop:');
+        if (!reason || !reason.trim()) return;
+        result = await apiPatch(`/api/v1/orders/${selectedOrderId}/status`,
+                                { status, prepayment_override_reason: reason.trim() });
+    }
     if (result && result.success) {
         closeModal();
         loadOrders();

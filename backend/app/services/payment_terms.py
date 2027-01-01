@@ -58,3 +58,41 @@ def faq_payment_text():
         "We only confirm an order as paid once the payment has actually "
         "reached us."
     )
+
+
+def prepayment_required(total_kes, requires_prepayment, payment_terms_days):
+    """True when this buyer may not pay on delivery for an order of this size."""
+    return not payment_options(total_kes, requires_prepayment, payment_terms_days)["pay_on_delivery"]
+
+
+def order_terms_text(total_kes, requires_prepayment, payment_terms_days):
+    """One or two lines telling the buyer how this order is paid."""
+    if prepayment_required(total_kes, requires_prepayment, payment_terms_days):
+        limit = get_limits()[0]
+        return (f"This order is above KES {limit:,}, so it is paid up front by M-Pesa. "
+                "Our team will send you the payment request.")
+    if (payment_terms_days or 0) > 0:
+        return "Our team will contact you to arrange delivery on your agreed payment terms."
+    return "You can pay on delivery. Our team will contact you to arrange delivery."
+
+
+def confirm_gate(current_status, total_kes, requires_prepayment, payment_terms_days,
+                 override_reason=None):
+    """
+    Staff are about to confirm an order that has not been paid. If it is above
+    the pay-on-delivery limit for this buyer, an up-front payment (or a deposit
+    agreed with the buyer) must be on record first. Returns None when the move
+    is fine, otherwise the message to show staff. A written reason lets staff
+    go ahead, for example "50% deposit received, M-Pesa ref XYZ".
+    """
+    status = getattr(current_status, "value", current_status)
+    if status != "pending_payment":
+        return None
+    if not prepayment_required(total_kes, requires_prepayment, payment_terms_days):
+        return None
+    if override_reason and override_reason.strip():
+        return None
+    limit = get_limits()[0]
+    return (f"PREPAYMENT_REQUIRED: this order is above KES {limit:,} and is not paid. "
+            "Record the payment or agreed deposit first, or give the reason for "
+            "confirming without full payment.")

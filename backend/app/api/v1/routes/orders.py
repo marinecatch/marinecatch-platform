@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 from app.database.connection import get_db
 from app.api.v1.routes.users import get_current_user
 from app.models.order import OrderStatus
+from app.services import payment_terms
 from app.services.order_service import (
     place_order,
     get_order,
@@ -178,6 +179,8 @@ class OrderCreate(BaseModel):
 class StatusUpdate(BaseModel):
     status:     str
     updated_by: Optional[str] = None
+    # Needed to confirm a large unpaid order, e.g. "50% deposit received, ref ABC"
+    prepayment_override_reason: Optional[str] = None
 
 
 # ── PLACE ORDER ───────────────────────────────────────────────────
@@ -221,11 +224,16 @@ def api_place_order(
         "platform_fee_kes": order.platform_fee_kes,
         "net_to_fisher_kes":order.net_to_fisher_kes,
         "status":           order.status,
+        "payment_options":  payment_terms.payment_options(
+            order.total_kes, current_user.requires_prepayment, current_user.payment_terms_days),
         "message":          (
             f"Order placed successfully. "
             f"{order.quantity_kg}kg {order.species} reserved. "
             f"Total: KES {order.total_kes}. "
-            f"Awaiting payment confirmation."
+            f"Awaiting payment confirmation. "
+            + payment_terms.order_terms_text(
+                order.total_kes, current_user.requires_prepayment,
+                current_user.payment_terms_days)
         )
     }
 
@@ -677,12 +685,32 @@ async def api_update_status(
             detail=f"Invalid status: {payload.status}"
         )
 
+    if new_status == OrderStatus.CONFIRMED:
+        from app.models.order import Order as _Order
+        from app.models.user import User as _User
+        cur = db.query(_Order).filter(_Order.id == order_id).first()
+        if cur is not None:
+            buyer0 = db.query(_User).filter(_User.id == cur.buyer_id).first()
+            problem = payment_terms.confirm_gate(
+                cur.status, cur.total_kes,
+                getattr(buyer0, "requires_prepayment", True),
+                getattr(buyer0, "payment_terms_days", 0),
+                payload.prepayment_override_reason)
+            if problem:
+                raise HTTPException(status_code=409, detail=problem)
+
     order = update_order_status(
         db=         db,
         order_id=   order_id,
         new_status= new_status,
         updated_by= payload.updated_by or current_user.name,
     )
+
+    if new_status == OrderStatus.CONFIRMED and payload.prepayment_override_reason:
+        note = (f"[Confirmed without full prepayment by {current_user.name}: "
+                f"{payload.prepayment_override_reason.strip()}]")
+        order.notes = (order.notes + "\n" if order.notes else "") + note
+        db.commit()
 
     # Send WhatsApp notification to buyer
     try:

@@ -181,6 +181,23 @@ async def handle_incoming(
     return {"status": "ok"}
 
 
+def _menu_lang(db, from_phone, text):
+    """'sw' or 'en' for this message: its own words, else the last few messages."""
+    try:
+        from app.services import buyer_lang
+        from app.models.whatsapp_message import WhatsAppMessage
+        recent = [m.message_text for m in db.query(WhatsAppMessage)
+                  .filter(WhatsAppMessage.phone_number == from_phone,
+                          WhatsAppMessage.direction == "inbound")
+                  .order_by(WhatsAppMessage.id.desc()).limit(6).all()
+                  if m.message_text]
+        return buyer_lang.resolve(text, recent[1:] if recent and recent[0] == text else recent)
+    except Exception as e:
+        db.rollback()
+        print(f"menu language detection failed: {e}")
+        return "en"
+
+
 async def route_incoming_message(
     db:         Session,
     from_phone: str,
@@ -192,7 +209,6 @@ async def route_incoming_message(
 ):
     # TODO POST-LAUNCH:
     # - Logistics coordination with drivers
-    # - Multilingual: Swahili menus for coastal fisher communities
 
     from app.services.inventory_service import get_available_lots
     from app.models.order import Order
@@ -215,9 +231,11 @@ async def route_incoming_message(
         if msg_type == "image" and media_id:
             await handle_fisher_catch_photo(db, from_phone, user, media_id, msg_id)
             return
-        await route_fisher_message(db, from_phone, text, button_id, user)
+        lang = _menu_lang(db, from_phone, text)
+        await route_fisher_message(db, from_phone, text, button_id, user, lang=lang)
     else:
-        await route_buyer_message(db, from_phone, text, button_id, user)
+        lang = _menu_lang(db, from_phone, text)
+        await route_buyer_message(db, from_phone, text, button_id, user, lang=lang)
 
 
 async def handle_fisher_catch_photo(
@@ -302,6 +320,7 @@ async def route_fisher_message(
     text:       str,
     button_id:  str,
     fisher,
+    lang:       str = "en",
 ):
     """Handle incoming messages from fishers."""
     from app.services.inventory_service import get_available_lots
@@ -349,34 +368,19 @@ async def route_fisher_message(
         return
 
     # ── FISHER MAIN MENU ──────────────────────────────────────
-    if text in ["hi", "hello", "habari", "menu", "start", "help"]:
+    if text in ["hi", "hello", "habari", "jambo", "mambo", "menu", "menyu", "start", "help"]:
         await send_menu(
             phone=   from_phone,
-            header=  f"Habari {fisher_name}! 🐟",
-            body=    whatsapp_menu.fisher_menu_body(),
-            footer=  "Powered by MarineCatch Africa",
-            buttons=[
-                {"id": "fisher_catch",   "title": "Log Catch 🐠"},
-                {"id": "fisher_payout",  "title": "My Payouts 💚"},
-                {"id": "fisher_prices",  "title": "Check Prices 💰"},
-            ]
+            header=  whatsapp_menu.fisher_header(fisher_name, lang),
+            body=    whatsapp_menu.fisher_menu_body(lang),
+            footer=  whatsapp_menu.FISHER_FOOTER[lang],
+            buttons= whatsapp_menu.buttons(whatsapp_menu.FISHER_BUTTONS, lang),
         )
         return
 
     # ── LOG CATCH — Step 1: species, weight, site ─────────────────
     if text in ["log catch", "catch", "samaki", "ingiza"] or button_id == "fisher_catch":
-        await send_text(
-            from_phone,
-            f"🎣 *Log Your Catch*\n\n"
-            f"Type your catch details:\n\n"
-            f"*CATCH species weight site*\n\n"
-            f"Examples:\n"
-            f"• CATCH tuna 45 kibuyuni\n"
-            f"• CATCH octopus 20 shimoni\n"
-            f"• CATCH prawns 30 kinondo\n\n"
-            f"Available sites: kibuyuni, kinondo, shimoni, ukunda, vanga\n\n"
-            f"Type MENU to go back."
-        )
+        await send_text(from_phone, whatsapp_menu.log_catch_text(lang))
         return
 
     # ── CATCH SUBMISSION — Step 1: create draft, ask for price ────
@@ -518,21 +522,16 @@ async def route_fisher_message(
         )
 
         last_date = last_paid_txn[0].created_at.strftime("%d %b %Y") \
-            if last_paid_txn else "No payments yet"
+            if last_paid_txn else whatsapp_menu.no_payments_yet(lang)
 
         await send_text(
             from_phone,
-            f"💚 *Malipo Yako — {fisher_name}*\n\n"
-            f"• Jumla Iliyolipwa: KES {total_paid:,.0f}\n"
-            f"• Inangoja: KES {total_pending:,.0f}\n"
-            f"• Malipo ya Mwisho: {last_date}\n\n"
-            f"Kwa maswali: +254707939810\n"
-            f"MarineCatch Africa 🐟"
-        )
+            whatsapp_menu.payouts_text(
+                fisher_name, total_paid, total_pending, last_date, lang))
         return
 
     # ── CHECK PRICES ──────────────────────────────────────────
-    if text in ["prices", "bei", "price"] or button_id == "fisher_prices":
+    if text in ["prices", "bei", "price", "angalia bei"] or button_id == "fisher_prices":
         from app.models.supplier_payment import SupplierPayment
         from sqlalchemy import func
 
@@ -550,29 +549,20 @@ async def route_fisher_message(
         if not results:
             # Fallback: use BMU historical average if no payout history yet
             from app.services.price_intelligence_service import suggest_price
-            await send_text(
-                from_phone,
-                "Bado hatuna bei za hivi karibuni za malipo.\n\n"
-                "Tuma samaki wako kwa *CATCH species weight site* "
-                "kupata ushauri wa bei.\n\n"
-                "Piga simu: +254707939810\n"
-            )
+            await send_text(from_phone, whatsapp_menu.no_prices_text(lang))
             return
 
-        lines = ["💰 *Bei Tunazolipa Wavuvi — MarineCatch*\n"]
+        lines = [whatsapp_menu.prices_header(lang)]
         for species, avg_price in sorted(results, key=lambda x: x[0]):
             lines.append(f"• {species.title()}: ~KES {avg_price:,.0f}/kg")
-        lines.append(
-            "\n_Bei ya mwisho inategemea ukaguzi wa ubora._\n"
-            "Maswali? +254707939810"
-        )
+        lines.append(whatsapp_menu.prices_footer(lang))
 
         await send_text(from_phone, "\n".join(lines))
         return
 
     # ── SUPPORT ───────────────────────────────────────────────
-    if text in ["support", "help", "msaada"]:
-        await send_text(from_phone, whatsapp_menu.fisher_support_text())
+    if text in ["support", "help", "msaada"] or button_id == "fisher_support":
+        await send_text(from_phone, whatsapp_menu.fisher_support_text(lang))
         return
 
     # ── DEFAULT — AI FALLBACK (compliance-aware) ─────────────
@@ -590,15 +580,7 @@ async def route_fisher_message(
         await send_text(from_phone, reply)
     except Exception as e:
         print(f"Fisher AI fallback failed: {e}")
-        await send_text(
-            from_phone,
-            f"Samahani {fisher_name}, sikuelewa. 🤔\n\n"
-            f"Type *MENU* kwa chaguo\n"
-            f"Type *CATCH tuna 45 kibuyuni* kusajili samaki\n"
-            f"Type *PAYOUT* kuona malipo\n"
-            f"Type *PRICES* kuona bei\n\n"
-            f"MarineCatch Africa 🐟"
-        )
+        await send_text(from_phone, whatsapp_menu.fisher_fallback(fisher_name, lang))
 
 def _stock_labels(db, limit=8):
     """Species (and form) names of what is listed, for the menu."""
@@ -642,6 +624,7 @@ async def route_buyer_message(
     text:       str,
     button_id:  str,
     user,
+    lang:       str = "en",
 ):
     """Handle incoming messages from buyers and unknown users."""
     from app.services.inventory_service import get_available_lots
@@ -651,17 +634,13 @@ async def route_buyer_message(
     from app.services import whatsapp_pricing, pricing_service
 
     # ── MAIN MENU ─────────────────────────────────────────────
-    if text in ["hi", "hello", "habari", "menu", "start", "help"]:
+    if text in ["hi", "hello", "habari", "jambo", "mambo", "menu", "menyu", "start", "help"]:
         await send_menu(
             phone=   from_phone,
             header=  "MarineCatch Africa 🐟",
-            body=    whatsapp_menu.buyer_menu_body(_stock_labels(db)),
-            footer=  "Fresh seafood from Kenya's coast",
-            buttons=[
-                {"id": "btn_fish",   "title": "View Fish 🐟"},
-                {"id": "btn_orders", "title": "My Orders 📦"},
-                {"id": "btn_support","title": "Support 💬"},
-            ]
+            body=    whatsapp_menu.buyer_menu_body(_stock_labels(db), lang),
+            footer=  whatsapp_menu.BUYER_FOOTER[lang],
+            buttons= whatsapp_menu.buttons(whatsapp_menu.BUYER_BUTTONS, lang),
         )
         return
 
@@ -669,17 +648,17 @@ async def route_buyer_message(
     if text in ["fish", "samaki", "available", "stock"] or button_id == "btn_fish":
         lots = get_available_lots(db, limit=5)
         if not lots:
-            await send_text(from_phone, whatsapp_menu.no_fish_text())
+            await send_text(from_phone, whatsapp_menu.no_fish_text(lang))
             return
 
-        lines = ["*Available Seafood — MarineCatch Africa* 🐟\n"]
+        lines = [whatsapp_menu.fish_header(lang)]
         for lot in lots:
             lines.append(
                 f"• *{lot.species.title()}{_form_suffix(lot)}* — {lot.available_kg}kg\n"
                 f"  {whatsapp_pricing.price_line(db, user, lot)} | {lot.landing_site.title()}\n"
                 f"  Lot: {lot.lot_number}"
             )
-        lines.append(whatsapp_menu.fish_invite(True))
+        lines.append(whatsapp_menu.fish_invite(True, lang))
         await send_text(from_phone, "\n".join(lines))
         return
 
@@ -823,6 +802,7 @@ async def route_buyer_message(
             # Place the real order — reserves stock
             try:
                 from app.services.order_service import place_order
+                from app.services import payment_terms
                 order = place_order(
                     db=               db,
                     buyer_id=         buyer.id,
@@ -849,8 +829,7 @@ async def route_buyer_message(
                     f"{whatsapp_pricing.confirmation(order, hint)}"
                     f"• Location: {lot.landing_site.title()}\n\n"
                     f"Status: Pending Payment\n"
-                    f"Our team will contact you to arrange payment\n"
-                    f"and delivery.\n\n"
+                    f"{payment_terms.order_terms_text(order.total_kes, buyer.requires_prepayment, buyer.payment_terms_days)}\n\n"
                     f"Ref: {lot.lot_number}\n"
                     f"MarineCatch Africa 🐟")
             except HTTPException as e:
@@ -885,12 +864,8 @@ async def route_buyer_message(
         return
 
     # ── MY ORDERS ─────────────────────────────────────────────
-    if text in ["my orders", "orders"] or button_id == "btn_orders":
-        await send_text(from_phone,
-            "📦 *Check Your Order Status*\n\n"
-            "Type: *ORDER STATUS 1*\n(replace 1 with your order ID)\n\n"
-            "No order ID? Contact: sales@marinecatchafrica.com\n\n"
-            "Type MENU to go back.")
+    if text in ["my orders", "orders", "oda zangu", "oda yangu"] or button_id == "btn_orders":
+        await send_text(from_phone, whatsapp_menu.my_orders_text(lang))
         return
 
     # ── PRICE INQUIRY ─────────────────────────────────────────
@@ -921,7 +896,7 @@ async def route_buyer_message(
 
     # ── SUPPORT ───────────────────────────────────────────────
     if text in ["support", "help", "msaada"] or button_id == "btn_support":
-        await send_text(from_phone, whatsapp_menu.support_text())
+        await send_text(from_phone, whatsapp_menu.support_text(lang))
         return
 
     # ── QUESTIONS AND REQUESTS IN PLAIN WORDS ─────────────────
@@ -929,14 +904,7 @@ async def route_buyer_message(
     # request for the team when we do not hold it. Anything else goes on to
     # the AI fallback below.
     try:
-        from app.services import buyer_chat, sourcing_service, staff_alert, buyer_lang
-        from app.models.whatsapp_message import WhatsAppMessage
-        recent = [m.message_text for m in db.query(WhatsAppMessage)
-                  .filter(WhatsAppMessage.phone_number == from_phone,
-                          WhatsAppMessage.direction == "inbound")
-                  .order_by(WhatsAppMessage.id.desc()).limit(6).all()
-                  if m.message_text]
-        lang = buyer_lang.resolve(text, recent[1:] if recent and recent[0] == text else recent)
+        from app.services import buyer_chat, sourcing_service, staff_alert
         if await buyer_chat.handle_free_text(
                 db, from_phone, text, user, send_text, get_available_lots,
                 whatsapp_pricing.price_line, sourcing_service,
