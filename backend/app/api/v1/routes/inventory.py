@@ -617,16 +617,19 @@ def clear_lots(
 
 # ── PUBLIC — single lot detail ────────────────────────────────────
 @router.get("/{lot_id}")
-def get_lot(lot_id: int, db: Session = Depends(get_db)):
+def get_lot(lot_id: int, db: Session = Depends(get_db),
+            current_user = Depends(get_optional_user)):
     """
-    Get full details of one inventory lot.
-    Includes traceability, storage, and fee breakdown.
+    Get details of one inventory lot. Public lots only, without internal
+    pricing floors or fee settings; admins see the full record.
     """
+    from app.services import lot_detail_view
     lot = get_lot_by_id(db, lot_id)
-    if not lot:
+    role = getattr(current_user, "role", None)
+    if not lot or not lot_detail_view.can_view(role, lot.visibility):
         raise HTTPException(status_code=404, detail="Lot not found")
 
-    return {
+    return lot_detail_view.shape({
         "id":                          lot.id,
         "lot_number":                  lot.lot_number,
         "traceability_code":           lot.traceability_code,
@@ -667,7 +670,7 @@ def get_lot(lot_id: int, db: Session = Depends(get_db)):
                 .order_by(CatchImage.is_primary.desc(), CatchImage.sort_order.asc())
                 .all()
         ],
-    }
+    }, role)
 
 # ── PROTECTED — fisher creates lot ───────────────────────────────
 @router.post("/", status_code=201)
