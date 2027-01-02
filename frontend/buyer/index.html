@@ -584,16 +584,26 @@ function updateCartBadge() {
     if (el) el.textContent = cart.length;
 }
 
-function addToCart(lotId, species, pricePerKg, landingSite, availableKg) {
+function addToCart(lotId, species, pricePerKg, landingSite, availableKg, quiet) {
     const qty = prompt(`How many kg of ${species}?`, "1");
-    if (!qty || parseFloat(qty) <= 0) return;
+    if (!qty || parseFloat(qty) <= 0) return false;
     if (parseFloat(qty) > availableKg) {
         alert(`Only ${availableKg}kg available.`);
-        return;
+        return false;
     }
     cart.push({ lot_id: lotId, species, price_per_kg: pricePerKg, quantity_kg: parseFloat(qty), landing_site: landingSite });
     saveCart();
-    alert(`Added ${qty}kg ${species} to cart.`);
+    if (!quiet) alert(`Added ${qty}kg ${species} to cart.`);
+    return true;
+}
+
+// "Order Now": same checkout as the cart (payment choice, stock hold, price
+// rules), opened straight away. It no longer creates an unpaid order directly.
+function buyNow(lotId, species, pricePerKg, landingSite, availableKg) {
+    if (!addToCart(lotId, species, pricePerKg, landingSite, availableKg, true)) return;
+    renderCart();
+    setPaymentTiming('pay_now');
+    document.getElementById('cart-modal').style.display = 'flex';
 }
 
 function removeFromCart(index) {
@@ -1110,7 +1120,7 @@ async function loadInventory() {
                     <div class="price">KES ${lot.selling_price_per_kg?.toLocaleString()}/kg</div>
                     <div class="avail">${lot.available_kg}kg available</div>
                                        <div style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap;">
-                        <button class="btn btn-primary btn-sm" onclick='openOrder(${JSON.stringify(lot)})'>Order Now</button>
+                        <button class="btn btn-primary btn-sm" onclick="buyNow(${lot.id}, '${lot.species}', ${lot.selling_price_per_kg}, '${lot.landing_site}', ${lot.available_kg})">Order Now</button>
                         <button class="btn btn-outline btn-sm" onclick="addToCart(${lot.id}, '${lot.species}', ${lot.selling_price_per_kg}, '${lot.landing_site}', ${lot.available_kg})">🛒 Add to Cart</button>
                         <button class="btn btn-outline btn-sm" onclick="viewTrace('${lot.traceability_code}')">View Trace</button>
                     </div>

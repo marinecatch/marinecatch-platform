@@ -166,11 +166,11 @@
 
                 <!-- Shown for Marketplace / Consignment — attribute the real fisher -->
                 <div class="form-group" id="cl-fisher-group" style="display:none;">
-                    <label class="form-label">Fisher *</label>
+                    <label class="form-label">Fisher / Supplier *</label>
                     <select id="cl-fisher" class="form-control">
-                        <option value="">Loading fishers...</option>
+                        <option value="">Loading sellers...</option>
                     </select>
-                    <div style="font-size:12px; color:#a0aec0; margin-top:4px;">Who actually caught/owns this catch — not who's typing it in.</div>
+                    <div style="font-size:12px; color:#a0aec0; margin-top:4px;">Who owns this stock (a fisher, or a supplier, trader or partner) — not who's typing it in.</div>
                 </div>
 
                 <!-- Shown for MarineCatch Owned — purchase price + next-step hint -->
@@ -435,13 +435,15 @@ async function loadFishersIntoDropdown() {
     try {
         const users = await apiGet('/api/v1/users/');
         const all = (Array.isArray(users) ? users : []).filter(u => !u.is_lead);
-        const label = f => `<option value="${f.id}">${f.name} (${f.phone || f.email || 'no contact'})</option>`;
-        select.innerHTML = '<option value="">Select fisher</option>' +
-            all.filter(u => u.role === 'fisher').map(label).join('');
-        supplierSelect.innerHTML = '<option value="">Select supplier</option>' +
-            all.filter(u => u.role === 'fisher' || u.role === 'supplier').map(label).join('');
+        const roleName = {fisher: 'Fisher', supplier: 'Supplier', partner: 'Partner', coordinator: 'Coordinator'};
+        const sellerRoles = ['fisher', 'supplier', 'partner', 'coordinator'];
+        const label = f => `<option value="${f.id}">${f.name} — ${roleName[f.role] || f.role} (${f.phone || f.email || 'no contact'})</option>`;
+        const sellers = all.filter(u => sellerRoles.includes(u.role))
+            .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+        select.innerHTML = '<option value="">Select fisher or supplier</option>' + sellers.map(label).join('');
+        supplierSelect.innerHTML = '<option value="">Select supplier</option>' + sellers.map(label).join('');
     } catch(e) {
-        select.innerHTML = '<option value="">Failed to load fishers</option>';
+        select.innerHTML = '<option value="">Failed to load sellers</option>';
         supplierSelect.innerHTML = '<option value="">Failed to load suppliers</option>';
     }
 }
@@ -484,7 +486,7 @@ async function submitCreateLot() {
         return;
     }
     if ((ownership === 'marketplace' || ownership === 'consignment') && !fisherId) {
-        errEl.textContent = 'Please select which fisher this catch belongs to.';
+        errEl.textContent = 'Please select which fisher or supplier owns this stock.';
         errEl.style.display = 'block';
         return;
     }

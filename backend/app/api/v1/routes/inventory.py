@@ -29,6 +29,7 @@ from app.services.inventory_service import (
 )
 from app.api.v1.routes.users import get_current_user
 from app.services import pricing_service
+from app.services import listing_rules
 from types import SimpleNamespace
 from datetime import datetime, timezone
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -732,9 +733,7 @@ def create_lot(
         # Gate: fisher/consignment stock goes through inspection first.
     # MarineCatch-owned stock is already physically inspected as part
     # of purchase, so it can list immediately.
-    initial_visibility = "public"
-    if ownership_type in ("marketplace", "consignment"):
-       initial_visibility = "private"
+    initial_visibility = listing_rules.initial_visibility(ownership_type)
     # Price floor check (warn or enforce, per PRICING_ENFORCEMENT)
     price_check = pricing_service.enforce_price(
         db,
