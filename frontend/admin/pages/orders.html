@@ -300,6 +300,11 @@ async function submitStatusUpdate() {
     if (result && result.success) {
         closeModal();
         loadOrders();
+        const n = result.notification;
+        if (n && !n.sent && n.detail !== 'no alert for this stage') {
+            alert('Order updated, but the buyer was NOT notified on WhatsApp (' + n.detail +
+                  '). Please call or message them.');
+        }
     } else {
         alert('Update failed: ' + (result?.detail || 'Unknown error'));
     }

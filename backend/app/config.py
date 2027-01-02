@@ -47,6 +47,7 @@ class Settings(BaseSettings):
     STAFF_ALERT_PHONES:             str = ""
     WHATSAPP_ALERT_TEMPLATE:        str = "new_buyer_request"
     WHATSAPP_ALERT_TEMPLATE_LANG:   str = "en"
+    WHATSAPP_ORDER_TEMPLATE:        str = "order_status_update"
     WHATSAPP_DIGEST_TEMPLATE:       str = "overnight_requests_digest"
     WHATSAPP_API_VERSION:      str = "v19.0"
     # Anthropic AI

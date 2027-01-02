@@ -99,15 +99,21 @@ def log_whatsapp_message(phone, direction, text=None, button_id=None,
 
 # ── SEND TEXT MESSAGE ─────────────────────────────────────────────
 
+def normalize_phone(phone: str) -> str:
+    """254XXXXXXXXX with no + or spaces; a leading 0 becomes 254."""
+    phone = str(phone or "").replace("+", "").replace(" ", "").replace("-", "")
+    if phone.startswith("0"):
+        phone = "254" + phone[1:]
+    return phone
+
+
 async def send_text(phone: str, message: str) -> dict:
     """
     Send a plain text message to a WhatsApp number.
     phone: format 254XXXXXXXXX (no + sign)
     """
-    phone = phone.replace("+", "").replace(" ", "")
-    if phone.startswith("0"):
-        log_whatsapp_message(phone, "outbound", message)
-        phone = "254" + phone[1:]
+    phone = normalize_phone(phone)
+    log_whatsapp_message(phone, "outbound", message)
 
     payload = {
         "messaging_product": "whatsapp",
@@ -136,7 +142,7 @@ async def send_template(phone: str, name: str, language: str, params: list) -> d
     """
     payload = {
         "messaging_product": "whatsapp",
-        "to":                phone,
+        "to":                normalize_phone(phone),
         "type":              "template",
         "template": {
             "name":     name,
@@ -155,6 +161,28 @@ async def send_template(phone: str, name: str, language: str, params: list) -> d
             timeout=30.0
         )
         return response.json()
+
+
+async def send_with_fallback(phone, text, template, language, params) -> dict:
+    """
+    Free text first; if Meta refuses it because the 24-hour window is closed,
+    send the approved template instead. Never raises.
+    Returns {"sent": bool, "channel": "text"|"template"|"none", "detail": str}.
+    """
+    from app.services import order_status_alerts as alerts
+    try:
+        result = await send_text(phone, text)
+        if alerts.accepted(result):
+            return {"sent": True, "channel": "text", "detail": ""}
+        if alerts.needs_template(result) and template:
+            tres = await send_template(phone, template, language, params)
+            if alerts.accepted(tres):
+                return {"sent": True, "channel": "template", "detail": ""}
+            return {"sent": False, "channel": "none",
+                    "detail": "template: " + alerts.describe_failure(tres)}
+        return {"sent": False, "channel": "none", "detail": alerts.describe_failure(result)}
+    except Exception as e:
+        return {"sent": False, "channel": "none", "detail": f"error: {e}"}
 
 
 # ── RECEIVE MEDIA (catch/quality photos sent via WhatsApp) ────────

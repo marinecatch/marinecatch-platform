@@ -712,66 +712,39 @@ async def api_update_status(
         order.notes = (order.notes + "\n" if order.notes else "") + note
         db.commit()
 
-    # Send WhatsApp notification to buyer
+    # Tell the buyer on WhatsApp. Free text inside the 24-hour window, the
+    # approved template outside it. A failure never blocks the update, but it
+    # is logged and returned so the admin can call the buyer.
+    notification = {"sent": False, "channel": "none", "detail": "no phone on file"}
     try:
-        from app.services.whatsapp_service import send_text
+        from app.services.whatsapp_service import send_with_fallback
+        from app.services import order_status_alerts as alerts
+        from app.config import settings
         from app.models.user import User as UserModel
 
         buyer = db.query(UserModel).filter(UserModel.id == order.buyer_id).first()
-        if buyer and buyer.phone:
-            status_messages = {
-                "confirmed": (
-                    f"✅ *Order Confirmed*\n\n"
-                    f"Your order #{order.id} for {order.quantity_kg}kg "
-                    f"{order.species} has been confirmed.\n\n"
-                    f"Track your order: https://marinecatchafrica.com/track\n"
-                    f"MarineCatch Africa 🐟"
-                ),
-                "preparing": (
-                    f"🔧 *Order Being Prepared*\n\n"
-                    f"Order #{order.id} — {order.quantity_kg}kg {order.species}\n"
-                    f"is being prepared for dispatch.\n\n"
-                    f"Track your order: https://marinecatchafrica.com/track\n"
-                    f"MarineCatch Africa 🐟"
-                ),
-                "dispatched": (
-                    f"🚚 *Order Dispatched*\n\n"
-                    f"Order #{order.id} — {order.quantity_kg}kg {order.species}\n"
-                    f"is on its way to you.\n\n"
-                    f"Track your order: https://marinecatchafrica.com/track\n"
-                    f"MarineCatch Africa 🐟"
-                ),
-                "delivered": (
-                    f"📦 *Order Delivered*\n\n"
-                    f"Order #{order.id} — {order.quantity_kg}kg {order.species}\n"
-                    f"has been delivered. Thank you for choosing MarineCatch!\n\n"
-                    f"MarineCatch Africa 🐟"
-                ),
-                "completed": (
-                    f"✅ *Order Completed*\n\n"
-                    f"Order #{order.id} is now complete.\n"
-                    f"Thank you for your business!\n\n"
-                    f"MarineCatch Africa 🐟"
-                ),
-                "cancelled": (
-                    f"❌ *Order Cancelled*\n\n"
-                    f"Order #{order.id} has been cancelled.\n"
-                    f"Contact us if you have questions.\n\n"
-                    f"MarineCatch Africa 🐟"
-                ),
-            }
-            message = status_messages.get(order.status.value)
-            if message:
-                await send_text(buyer.phone, message)
+        stage = order.status.value
+        text = alerts.status_text(stage, order.id, order.quantity_kg, order.species)
+        if text is None:
+            notification = {"sent": False, "channel": "none", "detail": "no alert for this stage"}
+        elif buyer and buyer.phone:
+            notification = await send_with_fallback(
+                buyer.phone, text, settings.WHATSAPP_ORDER_TEMPLATE,
+                getattr(settings, "WHATSAPP_ALERT_TEMPLATE_LANG", "en"),
+                alerts.template_params(stage, order.id, order.quantity_kg, order.species))
+        if not notification["sent"]:
+            print(f"ORDER_ALERT_FAILED order={order.id} stage={stage} "
+                  f"detail={notification['detail']}")
     except Exception as e:
-        # Don't fail the status update if WhatsApp notification fails
-        print(f"WhatsApp notification failed: {e}")
+        notification = {"sent": False, "channel": "none", "detail": f"error: {e}"}
+        print(f"ORDER_ALERT_FAILED order={order_id}: {e}")
 
     return {
         "success":  True,
         "order_id": order.id,
         "status":   order.status,
-        "message":  f"Order {order.id} updated to {order.status.value}"
+        "message":  f"Order {order.id} updated to {order.status.value}",
+        "notification": notification,
     }
 
 # ── ORDERS BY LOT (admin/fisher) ──────────────────────────────────
