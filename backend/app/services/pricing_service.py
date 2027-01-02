@@ -60,14 +60,44 @@ def resolve_tier(db, buyer_id, lot):
     """
     if not buyer_id or getattr(lot, "wholesale_price_per_kg", None) is None:
         return "retail"
+    return "wholesale" if is_wholesale_approved(db, buyer_id) else "retail"
+
+
+def is_wholesale_approved(db, buyer_id):
+    """True when the buyer's organization has been approved for wholesale."""
+    if not buyer_id:
+        return False
     from app.models.user import User
     from app.models.organization import Organization
     org_id = db.query(User.organization_id).filter(User.id == buyer_id).scalar()
     if not org_id:
-        return "retail"
+        return False
     status = (db.query(Organization.wholesale_status)
                 .filter(Organization.id == org_id).scalar())
-    return "wholesale" if status == "approved" else "retail"
+    return status == "approved"
+
+
+def browse_wholesale_info(db, buyer_id, lots):
+    """
+    For the browse page: {lot_id: {...}} for each lot this buyer can get a
+    wholesale price on. Empty for anonymous visitors and retail buyers, so
+    the wholesale price is never sent to anyone who is not approved.
+    """
+    from app.services import buyer_price_view
+    if not lots or not is_wholesale_approved(db, buyer_id):
+        return {}
+    product_rules = _product_rules(db)
+    basket = float(wholesale_min_basket(db))
+    out = {}
+    for lot in lots:
+        if getattr(lot, "wholesale_price_per_kg", None) is None:
+            continue
+        rule = rules.match_product_rule(
+            product_rules, lot.species, getattr(lot, "product_form", None))
+        min_kg = float(rules._d(rule.min_wholesale_qty)) if rule is not None else 5.0
+        out[lot.id] = buyer_price_view.wholesale_fields(
+            lot.selling_price_per_kg, lot.wholesale_price_per_kg, min_kg, basket)
+    return out
 
 
 def _product_rules(db):

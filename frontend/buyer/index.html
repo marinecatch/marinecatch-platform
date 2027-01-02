@@ -1094,7 +1094,7 @@ async function loadInventory() {
     if (species)   url += `species=${species}&`;
     if (condition) url += `condition=${condition}&`;
     try {
-        const res  = await fetch(url);
+        const res  = await fetch(url, token ? { headers: { 'Authorization': `Bearer ${token}` } } : {});
         const data = await res.json();
         const lots = data.lots || [];
 
@@ -1117,7 +1117,10 @@ async function loadInventory() {
                     <p style="margin-top:4px; font-size:12px; color:#a0aec0;">Lot: ${lot.lot_number}</p>
                 </div>
                 <div class="lot-price">
-                    <div class="price">KES ${lot.selling_price_per_kg?.toLocaleString()}/kg</div>
+                    ${lot.price_tier === 'wholesale' && lot.wholesale_price_per_kg != null ? `
+                    <div class="price">KES ${lot.wholesale_price_per_kg.toLocaleString()}/kg <span style="font-size:12px; color:#276749; font-weight:600;">wholesale</span></div>
+                    <div style="font-size:12px; color:#718096;">from ${lot.wholesale_min_kg}kg per item &middot; basket of KES ${Math.round(lot.wholesale_min_basket_kes).toLocaleString()}+<br>below that: KES ${lot.selling_price_per_kg?.toLocaleString()}/kg</div>
+                    ` : `<div class="price">KES ${lot.selling_price_per_kg?.toLocaleString()}/kg</div>`}
                     <div class="avail">${lot.available_kg}kg available</div>
                                        <div style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap;">
                         <button class="btn btn-primary btn-sm" onclick="buyNow(${lot.id}, '${lot.species}', ${lot.selling_price_per_kg}, '${lot.landing_site}', ${lot.available_kg})">Order Now</button>
@@ -1307,7 +1310,7 @@ function openOrder(lot) {
     currentLot = lot;
     document.getElementById('order-lot-info').innerHTML = `
         <strong>${lot.species.charAt(0).toUpperCase() + lot.species.slice(1)}</strong> — 
-        ${lot.available_kg}kg available at KES ${lot.selling_price_per_kg?.toLocaleString()}/kg<br>
+        ${lot.available_kg}kg available at KES ${(lot.price_tier === 'wholesale' && lot.wholesale_price_per_kg != null ? lot.wholesale_price_per_kg : lot.selling_price_per_kg)?.toLocaleString()}/kg<br>
         📍 ${lot.landing_site} &nbsp;|&nbsp; Lot: ${lot.lot_number}`;
     document.getElementById('o-quote').style.display = 'none';
     document.getElementById('o-error').style.display = 'none';

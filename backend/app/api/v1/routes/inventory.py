@@ -71,11 +71,14 @@ def browse_inventory(
     max_price_per_kg: Optional[float] = Query(None),
     page:             int             = Query(1, ge=1),
     page_size:        int             = Query(20, ge=1, le=100),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user = Depends(get_optional_user),
 ):
     """
     Browse all available seafood inventory.
-    Public — no login required.
+    Public — no login required. A signed-in buyer whose organization is
+    approved for wholesale also gets wholesale_price_per_kg and its
+    conditions on lots that have a wholesale price.
 
     Examples:
     /api/v1/inventory?species=tuna
@@ -96,12 +99,16 @@ def browse_inventory(
         limit=            page_size,
     )
 
+    wholesale = pricing_service.browse_wholesale_info(
+        db, getattr(current_user, "id", None), lots)
+
     return {
         "page":      page,
         "page_size": page_size,
         "count":     len(lots),
         "lots": [
             {
+                **wholesale.get(lot.id, {"price_tier": "retail"}),
                 "id":                   lot.id,
                 "lot_number":           lot.lot_number,
                 "traceability_code":    lot.traceability_code,
