@@ -25,20 +25,30 @@ from app.models.inventory_lot import InventoryLot, LotStatus
 from app.models.order import Order
 from app.models.user import User
 from app.api.v1.routes.users import get_current_user
+from app.services import price_visibility
 
 router = APIRouter(prefix="/analytics", tags=["Analytics"])
+
+
+def _require_admin(user):
+    role = str(getattr(user.role, "value", user.role)).lower()
+    if role != "admin" and not getattr(user, "is_ceo", False):
+        raise HTTPException(status_code=403, detail="Admin only")
 
 
 @router.get("/species-summary")
 def species_summary(
     year:          Optional[int] = Query(None),
     landing_site:  Optional[str] = Query(None),
+    current_user = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
     Top species by volume and value from BMU data.
-    Used for: procurement planning, demo intelligence.
+    Used for: procurement planning, demo intelligence. Admin only: BMU records
+    are partner data.
     """
+    _require_admin(current_user)
     query = db.query(
         HistoricalLanding.species_common,
         HistoricalLanding.species_local,
@@ -84,12 +94,14 @@ def species_summary(
 def monthly_trends(
     year:         Optional[int] = Query(None),
     species:      Optional[str] = Query(None),
+    current_user = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
     Monthly catch volume trends.
-    Shows seasonality — September/October peaks visible here.
+    Shows seasonality — September/October peaks visible here. Admin only.
     """
+    _require_admin(current_user)
     query = db.query(
         HistoricalLanding.year,
         HistoricalLanding.month,
@@ -135,85 +147,87 @@ def monthly_trends(
 
 @router.get("/price-intelligence")
 def price_intelligence(
+    current_user = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
-    Price ranges by species.
-    Two data sources:
-    1. BMU historical data (Kwale County fisheries records)
-    2. Live platform inventory prices
-    Both returned separately to avoid species name mismatch.
+    Market prices, scoped to who is asking (see services/price_visibility.py).
+      buyer   prices of lots that are on sale now
+      seller  what MarineCatch pays fishers
+      admin   both, plus the BMU landing-price history
+    Login required.
     """
-    # Historical prices from BMU data
-    historical = db.query(
-        HistoricalLanding.species_common,
-        HistoricalLanding.species_local,
-        func.avg(HistoricalLanding.price_per_kg).label('bmu_avg'),
-        func.min(HistoricalLanding.price_per_kg).label('bmu_min'),
-        func.max(HistoricalLanding.price_per_kg).label('bmu_max'),
-    ).filter(
-        HistoricalLanding.price_per_kg > 0
-    ).group_by(
-        HistoricalLanding.species_common,
-        HistoricalLanding.species_local,
-    ).all()
+    view = price_visibility.view_for(current_user.role)
 
-    # Live platform prices — independent of BMU data
-    live = db.query(
-        InventoryLot.species,
-        func.avg(InventoryLot.selling_price_per_kg).label('platform_avg'),
-        func.min(InventoryLot.selling_price_per_kg).label('platform_min'),
-        func.max(InventoryLot.selling_price_per_kg).label('platform_max'),
-        func.sum(InventoryLot.available_kg).label('available_kg'),
-        func.count(InventoryLot.id).label('lot_count'),
-    ).filter(
-        InventoryLot.lot_status == LotStatus.AVAILABLE,
-        InventoryLot.selling_price_per_kg > 0,
-        InventoryLot.is_active == True,
-    ).group_by(InventoryLot.species).all()
+    listed, payout, bmu = [], [], []
 
-    return {
-        "bmu_intelligence": [
-            {
-                "species":      r.species_common,
-                "local_name":   r.species_local,
-                "avg_kes":      round(r.bmu_avg or 0, 0),
-                "min_kes":      round(r.bmu_min or 0, 0),
-                "max_kes":      round(r.bmu_max or 0, 0),
-                "source":       "Kwale County BMU Records 2024-2025",
-            }
-            for r in historical
-        ],
-        "platform_prices": [
-            {
-                "species":          r.species,
-                "platform_avg_kes": round(r.platform_avg or 0, 0),
-                "platform_min_kes": round(r.platform_min or 0, 0),
-                "platform_max_kes": round(r.platform_max or 0, 0),
-                "available_kg":     round(r.available_kg or 0, 1),
-                "active_lots":      r.lot_count,
-            }
-            for r in live
-        ],
-        "price_intelligence": [
-            {
-                "species":               r.species,
-                "local_name":            None,
-                "bmu_avg_kes":           None,
-                "platform_avg_kes":      round(r.platform_avg or 0, 0),
-                "platform_available_kg": round(r.available_kg or 0, 1),
-            }
-            for r in live
-        ]
-    }
+    if view in ("buyer", "admin"):
+        # Only lots a buyer can actually buy: public, inspected, in stock.
+        rows = db.query(
+            InventoryLot.species,
+            func.avg(InventoryLot.selling_price_per_kg).label('avg'),
+            func.min(InventoryLot.selling_price_per_kg).label('lo'),
+            func.max(InventoryLot.selling_price_per_kg).label('hi'),
+            func.sum(InventoryLot.available_kg).label('kg'),
+            func.count(InventoryLot.id).label('n'),
+        ).filter(
+            InventoryLot.lot_status == LotStatus.AVAILABLE,
+            InventoryLot.visibility == "public",
+            InventoryLot.selling_price_per_kg > 0,
+            InventoryLot.available_kg > 0,
+            InventoryLot.is_active == True,
+        ).group_by(InventoryLot.species).all()
+        listed = [{
+            "species":          r.species,
+            "platform_avg_kes": round(r.avg or 0, 0),
+            "platform_min_kes": round(r.lo or 0, 0),
+            "platform_max_kes": round(r.hi or 0, 0),
+            "available_kg":     round(r.kg or 0, 1),
+            "active_lots":      r.n,
+        } for r in rows]
+
+    if view in ("seller", "admin"):
+        # Same source as the WhatsApp "Prices We Pay" reply.
+        from app.models.supplier_payment import SupplierPayment
+        rows = db.query(
+            SupplierPayment.species,
+            func.avg(SupplierPayment.purchase_amount_kes / SupplierPayment.quantity_kg).label('avg'),
+        ).filter(
+            SupplierPayment.species.isnot(None),
+            SupplierPayment.quantity_kg > 0,
+        ).group_by(SupplierPayment.species).all()
+        payout = [{"species": r.species, "payout_avg_kes": round(r.avg or 0, 0)}
+                  for r in sorted(rows, key=lambda r: r.species)]
+
+    if view == "admin":
+        rows = db.query(
+            HistoricalLanding.species_common,
+            HistoricalLanding.species_local,
+            func.avg(HistoricalLanding.price_per_kg).label('avg'),
+            func.min(HistoricalLanding.price_per_kg).label('lo'),
+            func.max(HistoricalLanding.price_per_kg).label('hi'),
+        ).filter(HistoricalLanding.price_per_kg > 0).group_by(
+            HistoricalLanding.species_common, HistoricalLanding.species_local,
+        ).all()
+        bmu = [{
+            "species":    r.species_common,
+            "local_name": r.species_local,
+            "avg_kes":    round(r.avg or 0, 0),
+            "min_kes":    round(r.lo or 0, 0),
+            "max_kes":    round(r.hi or 0, 0),
+            "source":     "Kwale County BMU Records 2024-2025",
+        } for r in rows]
+
+    return price_visibility.shape(view, listed, payout, bmu)
 
 
 @router.get("/platform-summary")
-def platform_summary(db: Session = Depends(get_db)):
+def platform_summary(current_user = Depends(get_current_user),
+                     db: Session = Depends(get_db)):
     """
-    Live platform statistics.
-    Used for: dashboard, investor demos, landing page.
+    Live platform statistics: inventory value, orders, BMU totals. Admin only.
     """
+    _require_admin(current_user)
     total_lots      = db.query(InventoryLot).filter(InventoryLot.is_active == True).count()
     available_lots  = db.query(InventoryLot).filter(
         InventoryLot.lot_status == LotStatus.AVAILABLE

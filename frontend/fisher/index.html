@@ -367,9 +367,9 @@
         <!-- MARKET PRICES -->
         <div id="tab-prices" style="display:none">
             <div class="card">
-                <div class="card-title">📊 Market Price Intelligence</div>
+                <div class="card-title">📊 What We Pay</div>
                 <div style="font-size:13px; color:#718096; margin-bottom:16px;">
-                    Current market prices based on recent platform transactions and coastal fisheries data.
+                    What MarineCatch pays for your catch, from recent payouts.
                 </div>
                 <div id="prices-content" class="table-scroll"><div style="text-align:center;padding:20px;color:#718096">Loading price data...</div></div>
             </div>
@@ -1449,40 +1449,38 @@ async function deleteLot() {
 
 // ── MARKET PRICES ─────────────────────────────────────────────────
 async function loadPrices() {
+    const box = document.getElementById('prices-content');
     try {
-        const res  = await fetch(`${API}/api/v1/analytics/price-intelligence`);
+        const res  = await fetch(`${API}/api/v1/analytics/price-intelligence`,
+            { headers: { 'Authorization': `Bearer ${token}` } });
         const data = await res.json();
-        const prices = data.platform_prices || data.price_intelligence || [];
+        const prices = data.payout_prices || [];
 
         if (!prices.length) {
-            document.getElementById('prices-content').innerHTML =
-                '<div style="text-align:center;padding:20px;color:#718096">Price data not available yet.</div>';
+            box.innerHTML = '<div style="text-align:center;padding:20px;color:#718096">No price guide yet. Log a catch and we will suggest a price.</div>';
             return;
         }
 
-        document.getElementById('prices-content').innerHTML = `
+        box.innerHTML = `
             <table>
                 <thead>
-                    <tr><th>Species</th><th>Local Name</th><th style="text-align:right">Market Avg</th><th style="text-align:right">Platform Price</th></tr>
+                    <tr><th>Species</th><th style="text-align:right">What we pay (average)</th></tr>
                 </thead>
                 <tbody>
                     ${prices.map(p => `
                         <tr>
                             <td style="font-weight:600; text-transform:capitalize;">${p.species}</td>
-                            <td style="color:#718096;">${p.local_name || '—'}</td>
-                            <td style="text-align:right;">${p.bmu_avg_kes ? `KES ${p.bmu_avg_kes.toLocaleString()}/kg` : '—'}</td>
-                            <td style="text-align:right; font-weight:600; color:#276749;">${p.platform_avg_kes ? `KES ${p.platform_avg_kes.toLocaleString()}/kg` : 'Not listed'}</td>
+                            <td style="text-align:right; font-weight:600; color:#276749;">~KES ${(p.payout_avg_kes || 0).toLocaleString()}/kg</td>
                         </tr>
                     `).join('')}
                 </tbody>
             </table>
             <div style="font-size:11px; color:#a0aec0; margin-top:12px;">
-                Market averages based on coastal fisheries data collected in partnership with BMU stakeholders in Kwale County, Kenya.
+                A guide from recent payouts. The final price depends on the grade after inspection.
             </div>
         `;
     } catch(e) {
-        document.getElementById('prices-content').innerHTML =
-            '<div style="text-align:center;padding:20px;color:#718096">Unable to load price data.</div>';
+        box.innerHTML = '<div style="text-align:center;padding:20px;color:#718096">Unable to load price data.</div>';
     }
 }
 

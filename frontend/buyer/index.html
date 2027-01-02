@@ -269,7 +269,7 @@
             <div class="card">
                 <div class="card-title">Market Price Intelligence</div>
                 <div style="font-size:13px; color:#718096; margin-bottom:16px;">
-                    Current market prices based on recent platform transactions and coastal fisheries data.
+                    Current prices of the lots on sale right now.
                 </div>
                 <div id="prices-content" class="table-scroll"><div class="empty">Loading price data...</div></div>
             </div>
@@ -1502,53 +1502,53 @@ function viewTrace(code) {
 
 // ── PRICE INTELLIGENCE ────────────────────────────────────────────
 async function loadPrices() {
+    const box = document.getElementById('prices-content');
+    if (!token) {
+        box.innerHTML = '<div class="empty">Log in to see current prices.</div>';
+        return;
+    }
     try {
-        const res  = await fetch(`${API}/api/v1/analytics/price-intelligence`);
+        const res  = await fetch(`${API}/api/v1/analytics/price-intelligence`,
+            { headers: { 'Authorization': `Bearer ${token}` } });
+        if (res.status === 401) { box.innerHTML = '<div class="empty">Please log in again to see prices.</div>'; return; }
         const data = await res.json();
-        const prices = data.platform_prices || data.price_intelligence || [];
+        const prices = data.platform_prices || [];
 
         if (!prices.length) {
-            document.getElementById('prices-content').innerHTML =
-                '<div class="empty">Price data not available yet.</div>';
+            box.innerHTML = '<div class="empty">No lots are listed right now.</div>';
             return;
         }
 
-        document.getElementById('prices-content').innerHTML = `
+        const th = 'padding:10px 12px; color:#718096; font-size:12px; text-transform:uppercase;';
+        box.innerHTML = `
             <table style="width:100%; border-collapse:collapse; font-size:14px;">
                 <thead>
                     <tr style="border-bottom:2px solid #e2e8f0;">
-                        <th style="text-align:left; padding:10px 12px; color:#718096; font-size:12px; text-transform:uppercase;">Species</th>
-                        <th style="text-align:left; padding:10px 12px; color:#718096; font-size:12px; text-transform:uppercase;">Local Name</th>
-                        <th style="text-align:right; padding:10px 12px; color:#718096; font-size:12px; text-transform:uppercase;">Market Avg</th>
-                        <th style="text-align:right; padding:10px 12px; color:#718096; font-size:12px; text-transform:uppercase;">Platform Price</th>
-                        <th style="text-align:right; padding:10px 12px; color:#718096; font-size:12px; text-transform:uppercase;">Available (kg)</th>
+                        <th style="text-align:left; ${th}">Species</th>
+                        <th style="text-align:right; ${th}">Average price</th>
+                        <th style="text-align:right; ${th}">Lowest</th>
+                        <th style="text-align:right; ${th}">Highest</th>
+                        <th style="text-align:right; ${th}">Available (kg)</th>
                     </tr>
                 </thead>
                 <tbody>
                     ${prices.map(p => `
                         <tr style="border-bottom:1px solid #f7fafc;">
                             <td style="padding:10px 12px; font-weight:600; text-transform:capitalize;">${p.species}</td>
-                            <td style="padding:10px 12px; color:#718096;">${p.local_name || '—'}</td>
-                            <td style="padding:10px 12px; text-align:right; color:#4a5568;">
-                                ${p.bmu_avg_kes ? `KES ${p.bmu_avg_kes.toLocaleString()}/kg` : '—'}
-                            </td>
-                            <td style="padding:10px 12px; text-align:right; font-weight:600; color:#276749;">
-                                ${p.platform_avg_kes ? `KES ${p.platform_avg_kes.toLocaleString()}/kg` : 'Not listed'}
-                            </td>
-                            <td style="padding:10px 12px; text-align:right; color:#4a5568;">
-                                ${p.platform_available_kg ? `${p.platform_available_kg.toLocaleString()}kg` : '0kg'}
-                            </td>
+                            <td style="padding:10px 12px; text-align:right; font-weight:600; color:#276749;">KES ${(p.platform_avg_kes || 0).toLocaleString()}/kg</td>
+                            <td style="padding:10px 12px; text-align:right; color:#4a5568;">KES ${(p.platform_min_kes || 0).toLocaleString()}</td>
+                            <td style="padding:10px 12px; text-align:right; color:#4a5568;">KES ${(p.platform_max_kes || 0).toLocaleString()}</td>
+                            <td style="padding:10px 12px; text-align:right; color:#4a5568;">${(p.available_kg || 0).toLocaleString()}kg</td>
                         </tr>
                     `).join('')}
                 </tbody>
             </table>
             <div style="font-size:11px; color:#a0aec0; margin-top:12px; padding:0 12px;">
-                Market averages based on coastal fisheries data collected in partnership with BMU stakeholders in Kwale County, Kenya.
+                Prices of lots on sale right now. Final price is shown when you order.
             </div>
         `;
     } catch(e) {
-        document.getElementById('prices-content').innerHTML =
-            '<div class="empty">Unable to load price data.</div>';
+        box.innerHTML = '<div class="empty">Unable to load price data.</div>';
     }
 }
 
