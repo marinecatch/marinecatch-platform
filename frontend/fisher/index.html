@@ -171,7 +171,7 @@
             </div>
             <div class="stat">
                 <div class="stat-val" id="s-value">—</div>
-                <div class="stat-lbl">Inventory Value (KES)</div>
+                <div class="stat-lbl">Expected Earnings (KES)</div>
             </div>
             <div class="stat">
                 <div class="stat-val" id="s-earned">—</div>
@@ -768,7 +768,7 @@ async function loadMyLots() {
 
         document.getElementById('s-lots').textContent  = (data.listed_lots !== undefined ? data.listed_lots : data.total_lots) || 0;
         document.getElementById('s-kg').textContent    = (data.total_available_kg || 0) + 'kg';
-        document.getElementById('s-value').textContent = 'KES ' + (data.total_value_kes || 0).toLocaleString();
+        document.getElementById('s-value').textContent = 'KES ' + (data.expected_payout_kes || 0).toLocaleString();
 
         if (!lots.length) {
             document.getElementById('lots-list').innerHTML = '<div style="text-align:center;padding:20px;color:#718096">No lots yet. Use Log Catch to add your first catch.</div>';
@@ -783,7 +783,9 @@ async function loadMyLots() {
                     <div>
                         <h4>🐟 ${lot.species?.charAt(0).toUpperCase() + lot.species?.slice(1)}</h4>
                         <p>Weight: ${lot.weight_kg}kg &nbsp;|&nbsp; Available: ${lot.available_kg}kg &nbsp;|&nbsp; Reserved: ${lot.reserved_kg}kg</p>
-                        <p>Price: KES ${lot.selling_price_per_kg?.toLocaleString()}/kg &nbsp;|&nbsp; Catch: ${lot.catch_date || '—'}</p>
+                        <p>${lot.asking_price_per_kg != null ? `Your price: KES ${lot.asking_price_per_kg.toLocaleString()}/kg &nbsp;|&nbsp; ` : ''}${lot.payout_per_kg != null ? `You receive: KES ${lot.payout_per_kg.toLocaleString()}/kg` : ''}</p>
+                        <p>Catch: ${lot.catch_date || '—'}</p>
+                        ${lot.price_adjusted ? '<p style="font-size:12px; margin-top:4px; color:#2b6cb0">Price confirmed by MarineCatch after inspection.</p>' : ''}
                         <p style="font-size:12px; margin-top:4px; color:#a0aec0">${lot.lot_number}</p>
                         ${lot.display_status === 'withdrawn' ? '<p style="font-size:12px; margin-top:4px; color:#c05621">Withdrawn: buyers cannot see this lot. Use Manage to list it again.</p>' : ''}
                     </div>
@@ -1325,7 +1327,10 @@ function openLotManage(lot) {
     currentManageLot = lot;
     document.getElementById('manage-error').style.display = 'none';
     document.getElementById('manage-success').style.display = 'none';
-    document.getElementById('manage-price').value = lot.selling_price_per_kg || '';
+    const priceBox = document.getElementById('manage-price');
+    priceBox.value = lot.asking_price_per_kg || '';
+    priceBox.disabled = !!lot.price_confirmed;
+    priceBox.placeholder = lot.price_confirmed ? 'Price confirmed by MarineCatch' : 'New price';
     document.getElementById('manage-partial-sale').style.display = 'none';
     document.getElementById('manage-sold-kg').value = '';
 

@@ -178,6 +178,8 @@ def accept_draft_and_create_lot(
         lot_status           = LotStatus.AVAILABLE,
         visibility           = "public",
         selling_price_per_kg = selling_price_per_kg,
+        asking_price_per_kg  = draft.asking_price_per_kg,
+        price_set_at         = datetime.now(timezone.utc),
         grade                = grade,
         notes                = (f"From draft {draft.reference_number}. "
                                 f"Fisher asking: KES {draft.asking_price_per_kg}/kg. "

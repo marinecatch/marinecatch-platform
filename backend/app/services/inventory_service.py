@@ -211,6 +211,7 @@ def create_inventory_lot(
         visibility              = visibility,
         purchase_price_per_kg  = purchase_price_per_kg,
         selling_price_per_kg   = selling_price_per_kg,
+        asking_price_per_kg    = selling_price_per_kg,
         min_price_per_kg       = min_price_per_kg,
         cold_storage_id        = cold_storage_id,
         storage_location       = storage_location,

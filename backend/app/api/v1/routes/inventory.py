@@ -398,6 +398,11 @@ def lot_action(
     price_check = None
 
     if action == "update_price":
+        if not is_admin and lot.price_set_at is not None:
+            raise HTTPException(
+                status_code=403,
+                detail="MarineCatch has confirmed the price for this lot after "
+                       "inspection. Contact us if it needs to change.")
         if not payload.selling_price_per_kg or payload.selling_price_per_kg <= 0:
             raise HTTPException(status_code=400, detail="Valid selling_price_per_kg required")
         price_check = pricing_service.enforce_price(
@@ -405,6 +410,11 @@ def lot_action(
             override_reason=payload.override_reason,
             old_price=lot.selling_price_per_kg)
         lot.selling_price_per_kg = payload.selling_price_per_kg
+        if is_admin:
+            # MarineCatch's confirmed price; the seller's own price stays as listed.
+            lot.price_set_by, lot.price_set_at = current_user.id, datetime.now(timezone.utc)
+        else:
+            lot.asking_price_per_kg = payload.selling_price_per_kg
 
     elif action == "mark_reserved":
         lot.lot_status = LotStatus.RESERVED
@@ -809,8 +819,19 @@ def get_my_lots(
     # spoiled lots are not "listed".
     listed = [l for l in lots if is_listed(l)]
     total_available_kg    = sum(l.available_kg for l in listed)
-    total_value_available = sum(
-        l.available_kg * l.selling_price_per_kg for l in listed
+    # The fisher is shown what they will receive, not the buyer price.
+    from app.services import fisher_pricing
+    rate = pricing_service.load_policy(db, "coordinated", "retail").seller_commission
+    views = {
+        l.id: fisher_pricing.lot_price_view(
+            l.selling_price_per_kg, l.asking_price_per_kg,
+            l.price_set_at is not None, rate,
+            pays_commission=pricing_service.mode_for(l) == "coordinated")
+        for l in lots
+    }
+    expected_payout = sum(
+        fisher_pricing.expected_payout_kes(l.available_kg, views[l.id]["payout_per_kg"])
+        for l in listed
     )
 
     return {
@@ -818,7 +839,7 @@ def get_my_lots(
         "total_lots":           len(lots),
         "listed_lots":          len(listed),
         "total_available_kg":   round(total_available_kg, 2),
-        "total_value_kes":      round(total_value_available, 2),
+        "expected_payout_kes":  round(expected_payout, 2),
         "lots": [
             {
                 "id":               l.id,
@@ -828,7 +849,7 @@ def get_my_lots(
                 "weight_kg":        l.weight_kg,
                 "available_kg":     l.available_kg,
                 "reserved_kg":      l.reserved_kg,
-                "selling_price_per_kg": l.selling_price_per_kg,
+                **views[l.id],
                 "lot_status":       l.lot_status,
                 "visibility":       l.visibility,
                 "is_listed":        is_listed(l),

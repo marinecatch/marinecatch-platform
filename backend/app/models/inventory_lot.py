@@ -263,6 +263,10 @@ class InventoryLot(Base):
     # selling_price_per_kg stays the retail price; min_price_per_kg is the floor.
     wholesale_price_per_kg = Column(Numeric(14, 2), nullable=True)
     landed_cost_per_kg     = Column(Numeric(14, 2), nullable=True)
+    # The seller's own price, as entered when listing. selling_price_per_kg is
+    # what buyers pay and can be confirmed or changed by MarineCatch after
+    # inspection; this one is kept as the seller's record.
+    asking_price_per_kg    = Column(Float, nullable=True)
     price_set_by           = Column(Integer, ForeignKey("users.id"), nullable=True)
     price_set_at           = Column(DateTime(timezone=True), nullable=True)
 
